@@ -1,0 +1,1096 @@
+//! The deck: what phones connect to.
+//!
+//!   http://<laptop-name>.local:8766/<key>/
+//!
+//! The key is what lets a phone in. The link travels unencrypted, so phones can only connect on
+//! networks the person has approved. On any other network nothing is listening.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant, SystemTime};
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::connect_info::{ConnectInfo, Connected};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path as UrlPath, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::serve::{IncomingStream, Listener};
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::task::JoinHandle;
+use tokio::time::{sleep, timeout};
+use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
+
+use crate::buttons::{self, Action};
+use crate::journal::log;
+use crate::link::{NetworkRow, Snapshot};
+use crate::networks::{self, Approved, Network};
+use crate::pc::{self, Done, Fault, say};
+use crate::worker::Worker;
+use crate::{firewall, media, sound, stats, wallpaper};
+
+const PAGE: &str = include_str!("../web/index.html");
+const HOME_ICON: &[u8] = include_bytes!("../web/icon.png");
+/// Nothing that looks like something else.
+const KEY_LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+const MAX_TYPED: usize = 5000;
+/// A phone that has been silent for this long is gone. It is asked every 10 seconds.
+const SILENCE: Duration = Duration::from_secs(16);
+
+// ------------------------------------------------------------------ the deck
+
+pub struct Deck {
+    home: PathBuf,
+    port: u16,
+    name: String,
+    key: String,
+    page_version: u32,
+    /// Windows' sound, brightness, network and app interfaces all live on this one thread.
+    windows: Worker,
+    /// Media players answer in their own time, so waiting for one must not hold up the sliders.
+    players: Worker,
+    /// Measures while a phone has the Stats tab open, and asks the firewall, which is slow.
+    meter: Worker,
+    now: Mutex<Now>,
+    /// A second tap on Call waits for the first to finish.
+    call_turn: tokio::sync::Mutex<()>,
+    /// Where phones can reach us: (address, network ID).
+    sites: tokio::sync::Mutex<HashMap<(Ipv4Addr, String), Site>>,
+    look_again: Notify,
+    next_phone: AtomicU64,
+}
+
+struct Now {
+    phones: HashMap<u64, Phone>,
+    /// What phones were last told.
+    state: Value,
+    deck: buttons::Deck,
+    deck_problem: Option<String>,
+    deck_time: Option<Option<SystemTime>>,
+    icons: HashMap<String, Option<Bytes>>,
+    /// (what it was made from, JPEG)
+    wallpaper: Option<((String, Option<SystemTime>), Bytes)>,
+    /// {slider: the newest value not yet applied}
+    wanted: HashMap<String, i32>,
+    /// What to put back when the call ends.
+    call: Option<Call>,
+    measuring: bool,
+    approved: Approved,
+    networks: Vec<Network>,
+    /// The firewall has no rule for us yet.
+    blocked: bool,
+    /// When we last asked the firewall, and whether it lets phones in. Asking takes half a second.
+    firewall: Option<(Instant, bool)>,
+    /// Why the deck can't run at all.
+    problem: Option<String>,
+}
+
+struct Phone {
+    out: mpsc::Sender<Message>,
+    stats: bool,
+    holding: bool,
+}
+
+#[derive(Clone, Default)]
+struct Call {
+    output: Option<String>,
+    moved_to: Option<String>,
+    mic_was_muted: bool,
+    paused: Vec<media::Id>,
+}
+
+fn load_key(data: &Path) -> std::io::Result<String> {
+    let path = data.join("key.txt");
+    if let Ok(key) = std::fs::read_to_string(&path)
+        && !key.trim().is_empty()
+    {
+        return Ok(key.trim().to_string());
+    }
+    let mut key = String::new();
+    while key.len() < 14 {
+        let mut byte = [0u8];
+        unsafe { BCryptGenRandom(None, &mut byte, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok()?;
+        // Only an even share of the bytes, so every letter is equally likely.
+        if (byte[0] as usize) < 256 / KEY_LETTERS.len() * KEY_LETTERS.len() {
+            key.push(KEY_LETTERS[byte[0] as usize % KEY_LETTERS.len()] as char);
+        }
+    }
+    std::fs::write(path, &key)?;
+    Ok(key)
+}
+
+fn changed_at(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|file| file.modified()).ok()
+}
+
+impl Deck {
+    pub fn new(home: PathBuf, port: u16) -> std::io::Result<Arc<Self>> {
+        let data = home.join("data");
+        std::fs::create_dir_all(&data)?;
+        let mut hasher = DefaultHasher::new();
+        PAGE.hash(&mut hasher);
+        let deck = Self {
+            port,
+            name: pc::laptop_name(),
+            key: load_key(&data)?,
+            page_version: hasher.finish() as u32,
+            windows: Worker::start("windows", COINIT_APARTMENTTHREADED),
+            players: Worker::start("players", COINIT_MULTITHREADED),
+            meter: Worker::start("meter", COINIT_APARTMENTTHREADED),
+            now: Mutex::new(Now {
+                phones: HashMap::new(),
+                state: Value::Null,
+                deck: buttons::Deck::default(),
+                deck_problem: None,
+                deck_time: None,
+                icons: HashMap::new(),
+                wallpaper: None,
+                wanted: HashMap::new(),
+                call: None,
+                measuring: false,
+                approved: Approved::open(&data.join("networks.json")),
+                networks: Vec::new(),
+                blocked: false,
+                firewall: None,
+                problem: None,
+            }),
+            call_turn: Default::default(),
+            sites: Default::default(),
+            look_again: Notify::new(),
+            next_phone: AtomicU64::new(1),
+            home,
+        };
+        deck.reload_buttons();
+        Ok(Arc::new(deck))
+    }
+
+    /// Only ever held for a moment, never across an await.
+    fn now(&self) -> MutexGuard<'_, Now> {
+        self.now.lock().unwrap_or_else(|crashed| crashed.into_inner())
+    }
+
+    fn phone_url(&self) -> String {
+        format!("http://{}.local:{}/{}/", self.name.to_lowercase(), self.port, self.key)
+    }
+
+    pub fn deck_file(&self) -> PathBuf {
+        self.home.join("deck.json")
+    }
+
+    // ------------------------------------------------------------- deck and state
+
+    /// True if deck.json changed. A broken file keeps the last good buttons.
+    fn reload_buttons(&self) -> bool {
+        let (path, mut now) = (self.deck_file(), self.now());
+        let changed = Some(changed_at(&path));
+        if changed == now.deck_time {
+            return false;
+        }
+        now.deck_time = changed;
+        now.deck_problem = match buttons::read(&path) {
+            Ok(deck) => {
+                now.deck = deck;
+                None
+            }
+            Err(problem) => {
+                log(&problem);
+                Some(problem)
+            }
+        };
+        true
+    }
+
+    fn deck_message(&self) -> Value {
+        let now = self.now();
+        json!({
+            "t": "deck", "page": self.page_version, "version": now.deck.version, "problem": now.deck_problem,
+            "name": self.name, "callOutput": now.deck.call_output,
+            "buttons": now.deck.buttons.iter().map(|button| button.face()).collect::<Vec<_>>(),
+        })
+    }
+
+    fn tell(&self, phone: u64, message: &Value) {
+        if let Some(phone) = self.now().phones.get(&phone) {
+            // Full means it stopped listening, and it will soon be found gone.
+            let _ = phone.out.try_send(Message::text(message.to_string()));
+        }
+    }
+
+    fn broadcast(&self, message: &Value, only_stats: bool) {
+        let text = Message::text(message.to_string());
+        for phone in self.now().phones.values().filter(|phone| phone.stats || !only_stats) {
+            let _ = phone.out.try_send(text.clone());
+        }
+    }
+
+    async fn current_state(&self) -> Value {
+        let playing = self.players.run(media::is_playing).await.unwrap_or(false);
+        let (hide_outputs, hide_apps, in_call) = {
+            let now = self.now();
+            (now.deck.hide_outputs.clone(), now.deck.hide_apps.clone(), now.call.is_some())
+        };
+        let read = move || {
+            let mut state = pc::read_state();
+            // Without a working sound service there is simply nothing to list.
+            let (outputs, elsewhere) = sound::read_outputs(&hide_outputs).unwrap_or((json!([]), Value::Null));
+            state["outputs"] = outputs;
+            state["callsElsewhere"] = elsewhere;
+            state["apps"] = sound::read_apps(&hide_apps).unwrap_or(json!([]));
+            Ok(state)
+        };
+        let mut state = self.windows.run(read).await.unwrap_or(json!({}));
+        state["call"] = json!(in_call);
+        state["playing"] = json!(playing);
+        state["t"] = json!("state");
+        state
+    }
+
+    async fn refresh(&self) {
+        let state = self.current_state().await;
+        let changed = {
+            let mut now = self.now();
+            let changed = now.state != state;
+            now.state = state.clone();
+            changed
+        };
+        if changed {
+            self.broadcast(&state, false);
+        }
+    }
+
+    async fn send_stats(&self) -> Done {
+        self.meter.run(stats::start).await?;
+        sleep(Duration::from_millis(700)).await;
+        while self.now().phones.values().any(|phone| phone.stats) {
+            let mut numbers = self.meter.run(stats::read).await?;
+            numbers["t"] = json!("stats");
+            self.broadcast(&numbers, true);
+            sleep(Duration::from_secs(2)).await;
+        }
+        Ok(())
+    }
+
+    /// Runs only while a phone has the Stats tab open.
+    async fn measure(&self) -> Done {
+        if std::mem::replace(&mut self.now().measuring, true) {
+            return Ok(());
+        }
+        let result = self.send_stats().await;
+        self.now().measuring = false;
+        let _ = self.meter.run(stats::stop).await;
+        result
+    }
+
+    /// Keeps phones in step with changes made on the laptop itself.
+    async fn watch(self: Arc<Self>) {
+        loop {
+            if self.reload_buttons() {
+                self.broadcast(&self.deck_message(), false);
+            }
+            if self.now().phones.is_empty() {
+                let _ = self.players.run(media::is_playing).await; // so Play knows what was on last
+            } else {
+                self.refresh().await;
+            }
+            sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    // ------------------------------------------------------------------- networks
+
+    /// Listens on approved networks only, and stops the moment the laptop is on a different one.
+    async fn follow(self: &Arc<Self>, here: Vec<Network>) {
+        let mut sites = self.sites.lock().await;
+        let wanted: HashSet<(Ipv4Addr, String)> = {
+            let mut now = self.now();
+            for network in here.iter().filter(|network| !now.networks.contains(network)) {
+                let answer = if now.approved.has(network) { "approved" } else { "not approved, staying off" };
+                log(format!("on \"{}\": {answer}", network.name));
+            }
+            now.networks = here;
+            let approved = now.networks.iter().filter(|network| now.approved.has(network));
+            approved.map(|network| (network.address, network.id.clone())).collect()
+        };
+        let dropped: Vec<_> = sites.keys().filter(|place| !wanted.contains(place)).cloned().collect();
+        for place in dropped {
+            if let Some(site) = sites.remove(&place) {
+                site.close().await; // and with it every phone there
+            }
+        }
+        let mut blocked = false;
+        for place in wanted {
+            if sites.contains_key(&place) {
+                continue;
+            }
+            // Listening without a rule would make Windows show its own, more confusing question.
+            if !place.0.is_loopback() && !self.is_let_in().await {
+                blocked = true;
+                continue;
+            }
+            match Site::open(self.clone(), place.0).await {
+                Ok(site) => {
+                    sites.insert(place, site);
+                }
+                Err(error) => log(format!("could not listen on {} yet: {error}", place.0)), // tried again in a moment
+            }
+        }
+        let was_blocked = std::mem::replace(&mut self.now().blocked, blocked);
+        if blocked && !was_blocked {
+            log("Windows Firewall has no rule for Control Deck yet, staying off");
+        }
+    }
+
+    async fn is_let_in(&self) -> bool {
+        let known = self.now().firewall.filter(|(asked, _)| asked.elapsed() < Duration::from_secs(20));
+        if let Some((_, answer)) = known {
+            return answer;
+        }
+        let port = self.port;
+        let answer = self.meter.run(move || Ok(firewall::lets_phones_in(port)?)).await.unwrap_or(true);
+        self.now().firewall = Some((Instant::now(), answer));
+        answer
+    }
+
+    pub async fn serve(self: Arc<Self>) {
+        tokio::spawn(self.clone().watch());
+        let mut own_site = None; // for a browser on the laptop itself
+        loop {
+            if own_site.is_none() {
+                match Site::open(self.clone(), Ipv4Addr::LOCALHOST).await {
+                    Ok(site) => {
+                        own_site = Some(site);
+                        self.now().problem = None;
+                        log(format!("started on port {}", self.port));
+                    }
+                    Err(error) => {
+                        let problem = format!(
+                            "Something else is using port {}, probably the older Control Deck. Close it and this one starts by itself.",
+                            self.port
+                        );
+                        if self.now().problem.replace(problem).is_none() {
+                            log(format!("could not start: {error}"));
+                        }
+                    }
+                }
+            }
+            if own_site.is_some() {
+                // Not knowing where we are counts as not approved.
+                let here = self.windows.run(networks::connected).await.unwrap_or_default();
+                self.follow(here).await;
+            }
+            let _ = timeout(Duration::from_secs(2), self.look_again.notified()).await;
+        }
+    }
+
+    // --------------------------------------------------- for the window on the laptop
+
+    pub fn snapshot(&self) -> Snapshot {
+        let now = self.now();
+        let here: HashMap<&String, &String> = now.networks.iter().map(|network| (&network.id, &network.name)).collect();
+        let mut names: std::collections::BTreeMap<&String, &String> = now.approved.names.iter().collect();
+        names.extend(here.iter());
+        let row = |(id, name): (&String, &String)| NetworkRow {
+            id: id.clone(),
+            name: name.clone(),
+            connected: here.contains_key(id),
+            approved: now.approved.names.contains_key(id),
+        };
+        Snapshot {
+            url: self.phone_url(),
+            port: self.port,
+            phones: now.phones.len(),
+            networks: names.into_iter().map(row).collect(),
+            blocked: now.blocked,
+            problem: now.problem.clone(),
+            deck_problem: now.deck_problem.clone(),
+            start_with_windows: false, // filled in by the tray
+        }
+    }
+
+    pub fn approve(&self, id: &str, approve: bool) {
+        let mut now = self.now();
+        let saved = if approve {
+            // Only a network the laptop is on, which is the one the person was asked about.
+            let Some(network) = now.networks.iter().find(|network| network.id == id).cloned() else { return };
+            log(format!("approved \"{}\"", network.name));
+            now.approved.add(&network)
+        } else {
+            log(format!("no longer approved: \"{}\"", now.approved.names.get(id).cloned().unwrap_or_default()));
+            now.approved.remove(id)
+        };
+        if let Err(error) = saved {
+            log(format!("could not save the networks: {error}"));
+        }
+        drop(now);
+        self.look_again();
+    }
+
+    /// The firewall may have changed.
+    pub fn look_again(&self) {
+        self.now().firewall = None;
+        self.look_again.notify_one();
+    }
+
+    /// Call once, right before the program ends.
+    pub fn finish(&self) {
+        if self.now().phones.values().any(|phone| phone.holding) {
+            let _ = pc::hold_left(false); // never leave the mouse button down
+        }
+        log("quit");
+    }
+
+    // -------------------------------------------------------------- phone messages
+
+    async fn press(self: Arc<Self>, phone: u64, message: Value) -> Done {
+        let index = message["id"].as_u64().unwrap_or(u64::MAX) as usize;
+        let action = {
+            let now = self.now();
+            let same = message["version"].as_str() == Some(&now.deck.version);
+            now.deck.buttons.get(index).filter(|_| same).map(|button| button.action.clone())
+        };
+        match action {
+            None => return say("The deck just changed. Try again."),
+            Some(Action::Keys(keys)) => pc::press(&keys)?,
+            Some(Action::Text(text)) => pc::type_text(&text)?,
+            Some(Action::App(app)) => self.windows.run(move || pc::open_app(&app)).await?,
+            Some(Action::Open(target)) => self.windows.run(move || pc::open_target(&target)).await?,
+            Some(Action::Do(what)) => match what.as_str() {
+                "call" => self.toggle_call().await?,
+                "mute" => self.then_refresh(pc::toggle_mute).await?,
+                "mic" => self.then_refresh(pc::toggle_mic).await?,
+                "lock" => self.then_refresh(pc::lock).await?,
+                _ => self.play_skip(what).await?,
+            },
+        }
+        self.tell(phone, &json!({"t": "done", "id": index}));
+        Ok(())
+    }
+
+    async fn play_skip(&self, what: String) -> Done {
+        let act: fn() -> Done<String> = match what.as_str() {
+            "next" => || media::skip(true),
+            "previous" => || media::skip(false),
+            _ => media::play_pause,
+        };
+        let result = self.players.run(act).await;
+        self.refresh().await;
+        match result {
+            Ok(how) => {
+                log(format!("{what} pressed: {how}"));
+                Ok(())
+            }
+            Err(Fault::Say(text)) => {
+                log(format!("{what} pressed: {text}"));
+                say(text)
+            }
+            Err(Fault::Other(error)) => {
+                log(format!("{what}: {error}"));
+                say("The player didn't respond. Try again.")
+            }
+        }
+    }
+
+    async fn toggle_call(&self) -> Done {
+        let _turn = self.call_turn.lock().await;
+        let ending = self.now().call.take();
+        if let Some(call) = ending {
+            let paused = call.paused.clone();
+            self.windows.run(move || end_call(call)).await?;
+            self.refresh().await;
+            if let Err(error) = self.players.run(move || media::resume(&paused)).await {
+                log(format!("resume: {error:?}"));
+                return say("Couldn't resume your music. Press Play.");
+            }
+            return Ok(());
+        }
+        let name = self.now().deck.call_output.clone();
+        let (call, mut note) = self.windows.run(move || start_call(&name)).await?;
+        self.now().call = Some(call);
+        self.refresh().await;
+        match self.players.run(media::pause).await {
+            Ok((paused, stuck)) => {
+                if let Some(call) = &mut self.now().call {
+                    call.paused = paused;
+                }
+                if let Some(player) = stuck.first() {
+                    note.get_or_insert(format!("{player} ignored the pause. The rest is ready for your call."));
+                }
+            }
+            Err(error) => {
+                log(format!("pause: {error:?}"));
+                note.get_or_insert("Couldn't pause your music. The rest is ready for your call.".into());
+            }
+        }
+        self.refresh().await;
+        note.map_or(Ok(()), say)
+    }
+
+    async fn then_refresh(&self, job: impl FnOnce() -> Done + Send + 'static) -> Done {
+        self.windows.run(job).await?;
+        self.refresh().await;
+        Ok(())
+    }
+
+    /// Drags arrive faster than Windows applies them, so only the newest value counts.
+    async fn slide(&self, name: String, value: i32) -> Done {
+        if self.now().wanted.insert(name.clone(), value).is_some() {
+            return Ok(()); // the one already sliding picks it up
+        }
+        let mut result = Ok(());
+        let mut applied = None;
+        loop {
+            let value = {
+                let mut now = self.now();
+                let value = now.wanted.get(&name).copied();
+                if value == applied || result.is_err() {
+                    now.wanted.remove(&name);
+                    break;
+                }
+                value.unwrap_or_default()
+            };
+            applied = Some(value);
+            let slider = name.clone();
+            let apply = move || match slider.strip_prefix("app:") {
+                Some(app) => sound::set_app_volume(app, value),
+                None if slider == "volume" => pc::set_volume(value),
+                None => pc::set_brightness(value),
+            };
+            result = self.windows.run(apply).await;
+        }
+        result?;
+        self.refresh().await;
+        Ok(())
+    }
+
+    /// Runs an action and tells the phone if it failed.
+    fn start(self: &Arc<Self>, phone: u64, action: impl Future<Output = Done> + Send + 'static) {
+        let deck = self.clone();
+        tokio::spawn(async move { deck.report(phone, action.await) });
+    }
+
+    fn report(&self, phone: u64, result: Done) {
+        let text = match result {
+            Ok(()) => return,
+            Err(Fault::Say(text)) => text,
+            Err(Fault::Other(error)) => {
+                log(format!("action failed: {error}"));
+                "That didn't work. See data\\log.txt on the laptop.".into()
+            }
+        };
+        self.tell(phone, &json!({"t": "error", "text": text}));
+    }
+
+    /// None if the message makes no sense.
+    fn handle(self: &Arc<Self>, phone: u64, message: Value) -> Option<()> {
+        let deck = self.clone();
+        let number = |key: &str| message[key].as_f64().map(|n| n.clamp(-1e6, 1e6) as i32);
+        let text = |key: &str| message[key].as_str().map(str::to_string);
+        match message["t"].as_str()? {
+            "ping" => self.tell(phone, &json!({"t": "pong"})),
+            "press" => self.start(phone, deck.press(phone, message)),
+            "set" => {
+                let (name, value) = (text("k")?, number("v")?.clamp(0, 100));
+                if !matches!(name.as_str(), "volume" | "brightness") && !name.starts_with("app:") {
+                    return None;
+                }
+                self.start(phone, async move { deck.slide(name, value).await });
+            }
+            "output" => {
+                let id = text("id")?;
+                self.start(phone, async move { deck.then_refresh(move || sound::set_output(&id)).await });
+            }
+            "appmute" => {
+                let id = text("id")?;
+                self.start(phone, async move { deck.then_refresh(move || sound::toggle_app_mute(&id)).await });
+            }
+            "mute" => self.start(phone, async move { deck.then_refresh(pc::toggle_mute).await }),
+            "call" => self.start(phone, async move { deck.toggle_call().await }),
+            "stats" => {
+                let on = message["on"].as_bool()?;
+                self.now().phones.get_mut(&phone)?.stats = on;
+                if on {
+                    self.start(phone, async move { deck.measure().await });
+                }
+            }
+            "move" => self.report(phone, pc::move_mouse(number("x")?, number("y")?)),
+            "scroll" => self.report(phone, pc::scroll(number("x")?, number("y")?)),
+            "click" => match message["b"].as_str()? {
+                "left" => self.report(phone, pc::click(false)),
+                "right" => self.report(phone, pc::click(true)),
+                _ => return None,
+            },
+            "hold" => {
+                let on = message["on"].as_bool()?;
+                self.now().phones.get_mut(&phone)?.holding = on;
+                self.report(phone, pc::hold_left(on));
+            }
+            "type" => {
+                let typed: String = text("text")?.chars().take(MAX_TYPED).collect();
+                let back = number("back")?.clamp(0, MAX_TYPED as i32) as usize;
+                self.report(phone, pc::backspace(back).and_then(|()| pc::type_text(&typed)));
+            }
+            "key" => {
+                let combo = text("k")?;
+                pc::parse_keys(&combo).ok()?;
+                self.report(phone, pc::press(&combo));
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    // --------------------------------------------------------------- one phone
+
+    async fn talk(self: Arc<Self>, mut socket: WebSocket, from: IpAddr) {
+        let first = [self.deck_message(), self.current_state().await];
+        for message in first {
+            if socket.send(Message::text(message.to_string())).await.is_err() {
+                return;
+            }
+        }
+        let id = self.next_phone.fetch_add(1, Ordering::Relaxed);
+        let (out, mut outgoing) = mpsc::channel(64);
+        self.now().phones.insert(id, Phone { out, stats: false, holding: false });
+        log(format!("phone connected from {from}"));
+        let mut asking = tokio::time::interval(Duration::from_secs(10));
+        let mut heard = Instant::now();
+        loop {
+            let sending = tokio::select! {
+                message = socket.recv() => {
+                    let Some(Ok(message)) = message else { break };
+                    heard = Instant::now();
+                    match message {
+                        Message::Text(text) => {
+                            let understood = serde_json::from_str(&text).ok().and_then(|text| self.handle(id, text));
+                            if understood.is_none() {
+                                log("ignored a malformed message");
+                            }
+                        }
+                        Message::Close(_) => break,
+                        _ => {}
+                    }
+                    continue;
+                }
+                Some(message) = outgoing.recv() => message,
+                _ = asking.tick() => {
+                    if heard.elapsed() > SILENCE {
+                        break;
+                    }
+                    Message::Ping(Bytes::new())
+                }
+            };
+            if !matches!(timeout(Duration::from_secs(5), socket.send(sending)).await, Ok(Ok(()))) {
+                break;
+            }
+        }
+        let phone = self.now().phones.remove(&id);
+        if phone.is_some_and(|phone| phone.holding) {
+            let _ = pc::hold_left(false); // never leave the mouse button down
+        }
+        log("phone disconnected");
+    }
+}
+
+/// Calls and sound to the headphones, mic on. Returns what to put back, and anything worth saying.
+fn start_call(name: &str) -> Done<(Call, Option<String>)> {
+    let (before, target) = (sound::current_output(), sound::find_output(name));
+    if let Some(output) = target.as_ref().or(before.as_ref()) {
+        sound::set_output(output)?; // even without headphones, calls should follow the sound
+    }
+    let mic_was_muted = pc::is_mic_muted();
+    if mic_was_muted {
+        pc::toggle_mic()?;
+    }
+    let note = target.is_none().then(|| format!("{name} isn't connected, so the call stays on the current output."));
+    Ok((Call { output: before, moved_to: target, mic_was_muted, paused: Vec::new() }, note))
+}
+
+/// Puts things back, unless they were changed by hand during the call.
+fn end_call(call: Call) -> Done {
+    if let (Some(before), Some(moved_to)) = (&call.output, &call.moved_to)
+        && before != moved_to
+        && sound::current_output().as_ref() == Some(moved_to)
+    {
+        match sound::set_output(before) {
+            Err(Fault::Say(_)) => {} // the earlier output was unplugged
+            other => other?,
+        }
+    }
+    if call.mic_was_muted && !pc::is_mic_muted() {
+        pc::toggle_mic()?;
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------------ http
+
+type Shared = State<Arc<Deck>>;
+type Answer = Result<Response, Response>;
+
+fn not_found() -> Response {
+    StatusCode::NOT_FOUND.into_response()
+}
+
+impl Deck {
+    /// Compares without giving away how much of a guess was right.
+    fn from_phone(&self, key: &str) -> Result<(), Response> {
+        let (guess, right) = (key.as_bytes(), self.key.as_bytes());
+        let mut wrong = guess.len() ^ right.len();
+        for (index, letter) in right.iter().enumerate() {
+            wrong |= (guess.get(index).copied().unwrap_or(0) ^ letter) as usize;
+        }
+        if std::hint::black_box(wrong) == 0 {
+            return Ok(());
+        }
+        let text = "This link is out of date. Open Control Deck on the laptop and scan the code again.";
+        Err((StatusCode::NOT_FOUND, text).into_response())
+    }
+
+    fn router(self: Arc<Self>) -> Router {
+        Router::new()
+            .route("/", get(front_page))
+            .route("/{key}/", get(deck_page))
+            .route("/{key}/ws", get(connect))
+            .route("/{key}/icon.png", get(home_icon))
+            .route("/{key}/app/{icon}", get(app_icon))
+            .route("/{key}/mixer/{icon}", get(mixer_icon))
+            .route("/{key}/wallpaper.jpg", get(wallpaper_image))
+            .with_state(self)
+    }
+}
+
+const PAGE_HEADERS: [(header::HeaderName, &str); 3] =
+    [(header::CACHE_CONTROL, "no-store"), (header::REFERRER_POLICY, "no-referrer"), (header::X_FRAME_OPTIONS, "DENY")];
+
+async fn front_page(State(deck): Shared) -> Response {
+    let text = format!(
+        "Control Deck is running on {}.\n\nTo use it on a phone, open Control Deck on the laptop and scan the code.",
+        deck.name
+    );
+    (PAGE_HEADERS, text).into_response()
+}
+
+async fn deck_page(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {
+    deck.from_phone(&key)?;
+    Ok((PAGE_HEADERS, axum::response::Html(PAGE)).into_response())
+}
+
+async fn home_icon(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {
+    deck.from_phone(&key)?;
+    Ok(([(header::CONTENT_TYPE, "image/png")], HOME_ICON).into_response())
+}
+
+async fn connect(
+    State(deck): Shared,
+    UrlPath(key): UrlPath<String>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
+    upgrade: WebSocketUpgrade,
+) -> Answer {
+    deck.from_phone(&key)?;
+    Ok(upgrade.max_message_size(64 << 10).on_upgrade(move |socket| deck.talk(socket, peer.0)))
+}
+
+async fn icon(deck: &Deck, id: String, draw: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) -> Answer {
+    let kept = deck.now().icons.get(&id).cloned();
+    let png = match kept {
+        Some(Some(png)) => Some(png),
+        _ => {
+            let png = deck.windows.run(move || Ok(draw())).await.unwrap_or(None).map(Bytes::from);
+            deck.now().icons.insert(id, png.clone());
+            png
+        }
+    };
+    let headers = [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=86400")];
+    Ok((headers, png.ok_or_else(not_found)?).into_response())
+}
+
+async fn app_icon(State(deck): Shared, UrlPath((key, name)): UrlPath<(String, String)>) -> Answer {
+    deck.from_phone(&key)?;
+    let index: usize = name.strip_suffix(".png").and_then(|index| index.parse().ok()).ok_or_else(not_found)?;
+    let action = deck.now().deck.buttons.get(index).map(|button| button.action.clone());
+    let Some(Action::App(app)) = action else { return Err(not_found()) };
+    let source = format!("shell:AppsFolder\\{app}");
+    icon(&deck, source.clone(), move || pc::shell_icon(&source)).await
+}
+
+async fn mixer_icon(State(deck): Shared, UrlPath((key, name)): UrlPath<(String, String)>) -> Answer {
+    deck.from_phone(&key)?;
+    let app = name.strip_suffix(".png").ok_or_else(not_found)?.to_string();
+    if !sound::has_icon(&app) {
+        return Err(not_found()); // before keeping anything for a made-up name
+    }
+    icon(&deck, app.clone(), move || sound::app_icon(&app)).await
+}
+
+/// The laptop's own wallpaper, so the glass has something to sit on.
+async fn wallpaper_image(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {
+    deck.from_phone(&key)?;
+    let path = pc::wallpaper_path().ok_or_else(not_found)?;
+    let made_from = (path.clone(), changed_at(Path::new(&path)));
+    let kept = deck.now().wallpaper.clone().filter(|(from, _)| *from == made_from);
+    let jpeg = match kept {
+        Some((_, jpeg)) => jpeg,
+        None => {
+            let made = tokio::task::spawn_blocking(move || wallpaper::dimmed(&path)).await.unwrap_or(None);
+            let jpeg = Bytes::from(made.ok_or_else(not_found)?);
+            deck.now().wallpaper = Some((made_from, jpeg.clone()));
+            jpeg
+        }
+    };
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-cache")], jpeg).into_response())
+}
+
+// ------------------------------------------------------------------- listening
+
+/// One address phones can reach us on. Dropping it cuts off everyone who came in that way.
+struct Site {
+    task: JoinHandle<()>,
+    _open: watch::Sender<()>,
+}
+
+impl Site {
+    async fn open(deck: Arc<Deck>, address: Ipv4Addr) -> std::io::Result<Self> {
+        let listener = TcpListener::bind((address, deck.port)).await?;
+        let (open, watching) = watch::channel(());
+        let door = Door { listener, watching };
+        let service = deck.router().into_make_service_with_connect_info::<Peer>();
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(door, service).await;
+        });
+        Ok(Self { task, _open: open })
+    }
+
+    async fn close(self) {
+        self.task.abort();
+        let _ = self.task.await;
+    }
+}
+
+struct Door {
+    listener: TcpListener,
+    watching: watch::Receiver<()>,
+}
+
+/// Only home networks and hotspots use these, so nobody from the internet gets in.
+fn is_nearby(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V4(v4) if v4.is_private() || v4.is_loopback() || v4.is_link_local())
+}
+
+impl Listener for Door {
+    type Io = Line;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Line, SocketAddr) {
+        loop {
+            match self.listener.accept().await {
+                Ok((stream, from)) if is_nearby(from.ip()) => {
+                    let _ = stream.set_nodelay(true);
+                    let mut watching = self.watching.clone();
+                    let cut = Box::pin(async move { while watching.changed().await.is_ok() {} });
+                    return (Line { stream, cut: Some(cut) }, from);
+                }
+                Ok(_) => {}
+                Err(_) => sleep(Duration::from_millis(500)).await,
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+/// A connection that ends when its site closes.
+struct Line {
+    stream: TcpStream,
+    /// Finishes when the site closes. None once it has.
+    cut: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+}
+
+impl Line {
+    fn check(&mut self, context: &mut Context) -> std::io::Result<()> {
+        if let Some(cut) = &mut self.cut
+            && cut.as_mut().poll(context).is_pending()
+        {
+            return Ok(());
+        }
+        self.cut = None;
+        Err(std::io::ErrorKind::ConnectionAborted.into())
+    }
+}
+
+impl AsyncRead for Line {
+    fn poll_read(mut self: Pin<&mut Self>, context: &mut Context, buffer: &mut ReadBuf) -> Poll<std::io::Result<()>> {
+        self.check(context)?;
+        Pin::new(&mut self.stream).poll_read(context, buffer)
+    }
+}
+
+impl AsyncWrite for Line {
+    fn poll_write(mut self: Pin<&mut Self>, context: &mut Context, data: &[u8]) -> Poll<std::io::Result<usize>> {
+        self.check(context)?;
+        Pin::new(&mut self.stream).poll_write(context, data)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
+    }
+}
+
+/// Who is calling.
+#[derive(Clone)]
+struct Peer(IpAddr);
+
+impl Connected<IncomingStream<'_, Door>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, Door>) -> Self {
+        Peer(stream.remote_addr().ip())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const HOME: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+    const CAFE: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 3);
+
+    fn network(id: &str, address: Ipv4Addr) -> Network {
+        Network { id: id.into(), name: format!("{id} Wi-Fi"), address }
+    }
+
+    fn deck(port: u16) -> Arc<Deck> {
+        let home = std::env::temp_dir().join(format!("control_deck_test_{}_{port}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        Deck::new(home, port).unwrap()
+    }
+
+    fn done(deck: Arc<Deck>) {
+        std::fs::remove_dir_all(&deck.home).unwrap();
+    }
+
+    async fn ask(address: Ipv4Addr, deck: &Deck, path: &str, more: &str) -> Option<(TcpStream, String)> {
+        let connecting = timeout(Duration::from_millis(400), TcpStream::connect((address, deck.port)));
+        let mut stream = connecting.await.ok()?.ok()?;
+        let request = format!("GET {path} HTTP/1.1\r\nHost: deck\r\n{more}\r\n");
+        stream.write_all(request.as_bytes()).await.ok()?;
+        let mut answer = vec![0; 4096];
+        let length = timeout(Duration::from_secs(5), stream.read(&mut answer)).await.ok()?.ok()?;
+        Some((stream, String::from_utf8_lossy(&answer[..length]).into_owned()))
+    }
+
+    const SOCKET: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+                          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+    /// Waits for the other side to end the connection.
+    async fn is_cut(stream: &mut TcpStream) -> bool {
+        let mut rest = vec![0; 65536];
+        let end = async { while matches!(stream.read(&mut rest).await, Ok(length) if length > 0) {} };
+        timeout(Duration::from_secs(2), end).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn only_approved_networks_can_reach_it() {
+        let deck = deck(18766);
+        let page = format!("/{}/", deck.key);
+        // Not approved: nothing is listening at all.
+        deck.follow(vec![network("home", HOME)]).await;
+        assert!(ask(HOME, &deck, &page, "").await.is_none());
+        // Approving a network the laptop isn't on does nothing.
+        deck.approve("cafe", true);
+        assert!(deck.now().approved.names.is_empty());
+        // Approved: the page opens.
+        deck.approve("home", true);
+        deck.follow(vec![network("home", HOME)]).await;
+        let (mut idle, answer) = ask(HOME, &deck, &page, "").await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("no-store") && answer.contains("DENY") && answer.contains("no-referrer"));
+        // A phone is connected when the laptop moves to a café: it is cut off, and so are idle connections.
+        let (mut phone, answer) = ask(HOME, &deck, &format!("{page}ws"), SOCKET).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 101"), "{answer}");
+        deck.follow(vec![network("cafe", CAFE)]).await;
+        assert!(is_cut(&mut phone).await && is_cut(&mut idle).await);
+        assert!(ask(HOME, &deck, &page, "").await.is_none());
+        assert!(ask(CAFE, &deck, &page, "").await.is_none());
+        // A café that hands out the same address as home is still a different network.
+        deck.follow(vec![network("home", HOME)]).await;
+        let (mut phone, _) = ask(HOME, &deck, &format!("{page}ws"), SOCKET).await.unwrap();
+        deck.follow(vec![network("cafe", HOME)]).await;
+        assert!(is_cut(&mut phone).await);
+        assert!(ask(HOME, &deck, &page, "").await.is_none());
+        // Not knowing where we are counts as not approved.
+        deck.follow(vec![network("home", HOME)]).await;
+        assert!(ask(HOME, &deck, &page, "").await.is_some());
+        deck.follow(vec![]).await;
+        assert!(ask(HOME, &deck, &page, "").await.is_none());
+        // Taking approval back cuts phones off too, and both choices are remembered.
+        deck.follow(vec![network("home", HOME)]).await;
+        let (mut phone, _) = ask(HOME, &deck, &format!("{page}ws"), SOCKET).await.unwrap();
+        let file = deck.home.join("data").join("networks.json");
+        assert!(Approved::open(&file).has(&network("home", HOME)));
+        deck.approve("home", false);
+        deck.follow(vec![network("home", HOME)]).await;
+        assert!(is_cut(&mut phone).await);
+        assert!(ask(HOME, &deck, &page, "").await.is_none());
+        assert!(!Approved::open(&file).has(&network("home", HOME)));
+        done(deck);
+    }
+
+    #[tokio::test]
+    async fn the_link_is_the_only_way_in() {
+        let deck = deck(18767);
+        let site = Site::open(deck.clone(), Ipv4Addr::LOCALHOST).await.unwrap();
+        let key = deck.key.clone();
+        let nearly = format!("{}{}", &key[..13], if key.ends_with('a') { 'b' } else { 'a' });
+        let longer = format!("{key}a");
+        for wrong in [nearly.as_str(), longer.as_str(), &key[..13], "x", &key.to_uppercase()] {
+            for file in ["", "ws", "icon.png", "app/0.png", "mixer/system.png", "wallpaper.jpg"] {
+                let (_, answer) = ask(Ipv4Addr::LOCALHOST, &deck, &format!("/{wrong}/{file}"), SOCKET).await.unwrap();
+                assert!(answer.starts_with("HTTP/1.1 404"), "{file}: {answer}");
+            }
+        }
+        for missing in ["app/0.png", "app/x.png", "mixer/nothing.png", "../data/key.txt", "%2e%2e/data/key.txt"] {
+            let (_, answer) = ask(Ipv4Addr::LOCALHOST, &deck, &format!("/{key}/{missing}"), "").await.unwrap();
+            assert!(answer.starts_with("HTTP/1.1 404"), "{missing}: {answer}");
+        }
+        // The front page must not give the key away.
+        let (_, answer) = ask(Ipv4Addr::LOCALHOST, &deck, "/", "").await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200") && !answer.contains(&key));
+        site.close().await;
+        done(deck);
+    }
+
+    #[test]
+    fn only_nearby_devices_are_let_in() {
+        for (address, nearby) in [
+            ("172.20.10.1", true), ("192.168.1.5", true), ("10.0.0.7", true), ("127.0.0.1", true), ("169.254.3.4", true),
+            ("8.8.8.8", false), ("172.32.0.1", false), ("100.64.0.1", false), ("::1", false),
+        ] {
+            assert_eq!(is_nearby(address.parse().unwrap()), nearby, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_made_once_and_kept() {
+        let deck = deck(18768);
+        assert!(deck.key.len() == 14 && deck.key.bytes().all(|letter| KEY_LETTERS.contains(&letter)));
+        assert_eq!(load_key(&deck.home.join("data")).unwrap(), deck.key);
+        done(deck);
+    }
+}

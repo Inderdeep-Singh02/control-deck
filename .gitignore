@@ -1,0 +1,5 @@
+/target/
+*.exe
+
+# this laptop's own key, networks and log
+/data/

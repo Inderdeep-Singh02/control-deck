@@ -1,0 +1,34 @@
+{
+  "buttons": [
+    { "label": "Previous",   "icon": "previous",   "do": "previous" },
+    { "label": "Play",       "icon": "play",       "do": "play" },
+    { "label": "Next",       "icon": "next",       "do": "next" },
+    { "label": "Sound",      "icon": "sound",      "do": "mute" },
+
+    { "label": "Mic",        "icon": "mic",        "do": "mic" },
+    { "label": "Screenshot", "icon": "screenshot", "keys": "win+printscreen" },
+    { "label": "Last app",   "icon": "switch",     "keys": "alt+tab" },
+    { "label": "Lock",       "icon": "lock",       "do": "lock" },
+
+    { "label": "Snap left",  "icon": "snap-left",  "keys": "win+left" },
+    { "label": "Snap right", "icon": "snap-right", "keys": "win+right" },
+    { "label": "Windows",    "icon": "windows",    "keys": "win+tab" },
+    { "label": "Desktop",    "icon": "desktop",    "keys": "win+d" },
+
+    { "label": "Chrome",     "app": "Chrome" },
+    { "label": "VS Code",    "app": "Microsoft.VisualStudioCode" },
+    { "label": "Terminal",   "app": "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App" },
+    { "label": "Files",      "app": "Microsoft.Windows.Explorer" },
+
+    { "label": "Spotify",    "app": "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify" },
+    { "label": "WhatsApp",   "app": "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App" },
+    { "label": "Discord",    "app": "com.squirrel.Discord.Discord" },
+    { "label": "Claude",     "app": "Claude_pzs8sxrjxfjjc!Claude" }
+  ],
+
+  "sound": {
+    "call_output": "Headphones",
+    "hide_outputs": ["Steam Streaming", "AI Noise-cancelling"],
+    "hide_apps": ["Lenovo Professional Wireless"]
+  }
+}
