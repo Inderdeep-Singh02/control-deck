@@ -1,25 +1,28 @@
 # Control Deck
 
-Turns your iPhone into a control deck for this laptop: volume, brightness, media, mic, windows, apps, a sound
-page with a volume mixer, live stats, and a trackpad with typing. The phone needs nothing installed: it opens a web
-page that the app serves. Any phone with a browser works, including an old Android.
+Turns your phone or tablet into a control deck for this laptop: volume, brightness, media, mic, windows, apps, a sound
+page with a volume mixer, live stats, and a trackpad with typing. It needs nothing installed: it opens a web page that
+the app serves. Any iPhone, iPad or Android with a browser works, upright or sideways.
 
-It works on the same Wi-Fi, the iPhone's hotspot or the USB cable. Nothing goes through the internet.
+It works on the same Wi-Fi, the phone's hotspot or the USB cable. Nothing goes through the internet.
 
 ## Use it
 
 Open `ControlDeck.exe`. The deck is on while the app is open, and off once you quit it.
 
 - Closing the window leaves the deck on. Its icon stays next to the clock: click it to get the window back.
-- To turn the deck off, choose **Quit** in the window, or right-click the icon.
+- To turn the deck off, right-click that icon and choose **Quit**.
 - To have it always there, turn on **Start with Windows** in the window.
 
 The first time, the window takes you through three things:
 
-1. **Approve the network** you're on.
+1. **Approve** the network you're on.
 2. **Allow phones** through Windows Firewall. Windows asks for permission once. The rule covers this program only, on
    port 8766, for devices on the same network.
-3. **Scan the code** with the iPhone's Camera, and in Safari tap **Share > Add to Home Screen**.
+3. **Scan the code** with your phone or tablet's camera and open the link.
+
+To open the deck like an app, add it to your Home Screen: in Safari tap **Share > Add to Home Screen**, in Chrome on
+Android use the menu > **Add to Home screen**. Without the browser's bars there is more room for the deck, too.
 
 If you move `ControlDeck.exe` to another folder, take `deck.json` and the `data` folder with it. It will ask to allow
 phones once more.
@@ -50,7 +53,7 @@ Processor, memory, graphics cards, disk, network and the ten apps using the most
 
 ## Change the buttons
 
-Click **Edit buttons** in the window, change `deck.json` and save. The phone updates within a second or two, and it tells you if there is a mistake.
+Open `deck.json`, next to the app, change it and save. The phone updates within a second or two, and it tells you if there is a mistake.
 Each button has a `label` and exactly one of these:
 
 | Action | Example | What it does |
@@ -81,7 +84,7 @@ and reopen the deck. If your phone has Reduce Transparency on, the glass becomes
 ## Good to know
 
 - **Play/Pause works on whatever is playing**, and Play brings back whatever played last. Some YouTube tabs ignore Windows' media commands, so for YouTube the deck presses the page's own button. That needs YouTube in English, and in front in its browser window (other windows can cover it).
-- **The phone's screen turns off by itself.** To keep the deck lit, set Settings > Display & Brightness > Auto-Lock to Never while you use it.
+- **The phone's screen turns off by itself.** To keep the deck lit, turn that off while you use it. On an iPhone: Settings > Display & Brightness > Auto-Lock > Never.
 - **The deck can lock the laptop but not unlock it.** Windows ignores remote keys on the lock screen, and in windows running as administrator.
 - **Anyone with your deck link on an approved network can control the laptop.** For a new link, quit the app, delete `data\key.txt`, open the app and scan the new code.
 - The connection is not encrypted, which is why networks need approval. In public, use your hotspot or the cable.

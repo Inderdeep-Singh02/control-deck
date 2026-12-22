@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::journal::log;
 use crate::server::Deck;
-use crate::{autostart, pc};
+use crate::autostart;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct NetworkRow {
@@ -42,9 +42,7 @@ pub enum Wish {
     Approve(String),
     Remove(String),
     LookAgain,
-    EditButtons,
     StartWithWindows(bool),
-    Quit,
 }
 
 pub fn write_line<T: Serialize>(to: &mut impl Write, message: &T) -> std::io::Result<()> {
@@ -59,12 +57,13 @@ pub fn write_line<T: Serialize>(to: &mut impl Write, message: &T) -> std::io::Re
 pub struct WindowProcess {
     deck: Arc<Deck>,
     child: Arc<Mutex<Option<Child>>>,
-    quit: Arc<dyn Fn() + Send + Sync>,
+    /// Called when the person closes the window.
+    closed: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl WindowProcess {
-    pub fn new(deck: Arc<Deck>, quit: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { deck, child: Default::default(), quit: Arc::new(quit) }
+    pub fn new(deck: Arc<Deck>, closed: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { deck, child: Default::default(), closed: Arc::new(closed) }
     }
 
     pub fn open(&self) {
@@ -124,6 +123,8 @@ impl WindowProcess {
             if slot.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(Some(_)))) {
                 *slot = None;
             }
+            drop(slot);
+            (me.closed)();
         });
     }
 
@@ -132,19 +133,11 @@ impl WindowProcess {
             Wish::Approve(id) => self.deck.approve(&id, true),
             Wish::Remove(id) => self.deck.approve(&id, false),
             Wish::LookAgain => self.deck.look_again(),
-            Wish::EditButtons => {
-                let file = self.deck.deck_file();
-                pc::let_next_window_in_front();
-                if !pc::shell_open(&file.to_string_lossy()) {
-                    let _ = Command::new("notepad.exe").arg(file).spawn();
-                }
-            }
             Wish::StartWithWindows(on) => {
                 if let Err(error) = autostart::set(on) {
                     log(format!("could not change Start with Windows: {}", error.message()));
                 }
             }
-            Wish::Quit => (self.quit)(),
         }
     }
 }

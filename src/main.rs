@@ -27,6 +27,7 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWN
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, w};
 
@@ -101,15 +102,6 @@ fn run_tray(options: Options) {
     let quit = move || {
         let _ = unsafe { PostThreadMessageW(main_thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
     };
-    let window = link::WindowProcess::new(deck.clone(), quit);
-    if let Ok(show) = unsafe { CreateEventW(None, false, false, &show_name) } {
-        let (show, window) = (show.0 as usize, window.clone());
-        std::thread::spawn(move || {
-            while unsafe { WaitForSingleObject(HANDLE(show as _), INFINITE) }.0 == 0 {
-                window.open();
-            }
-        });
-    }
 
     let (open_item, quit_item) = (MenuItem::new("Open Control Deck", true, None), MenuItem::new("Quit", true, None));
     let menu = Menu::new();
@@ -121,6 +113,27 @@ fn run_tray(options: Options) {
         .with_tooltip(TITLE)
         .with_icon(Icon::from_rgba(icon.into_raw(), 32, 32).expect("bad embedded icon"))
         .build();
+
+    // The first time the window is closed, say that the deck is still on and how to turn it off.
+    let (told, on) = (options.home.join("data").join("told-about-tray"), deck.clone());
+    let owner = tray.as_ref().ok().map(|tray| tray.window_handle() as usize);
+    let window = link::WindowProcess::new(deck.clone(), move || {
+        if let Some(owner) = owner.filter(|_| on.is_usable() && !told.exists()) {
+            let text = "To turn it off, right-click its icon next to the clock.";
+            if tell(HWND(owner as _), "Control Deck is still on", text) {
+                let _ = std::fs::write(&told, "");
+            }
+        }
+    });
+    if let Ok(show) = unsafe { CreateEventW(None, false, false, &show_name) } {
+        let (show, window) = (show.0 as usize, window.clone());
+        std::thread::spawn(move || {
+            while unsafe { WaitForSingleObject(HANDLE(show as _), INFINITE) }.0 == 0 {
+                window.open();
+            }
+        });
+    }
+
     {
         let (window, open_id, quit_id) = (window.clone(), open_item.id().clone(), quit_item.id().clone());
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
@@ -154,6 +167,28 @@ fn run_tray(options: Options) {
     deck.finish();
     drop(tray);
     std::process::exit(0); // closes the pipe, which closes the window
+}
+
+/// A quiet Windows notification from the tray icon. Returns whether Windows took it.
+fn tell(owner: HWND, title: &str, text: &str) -> bool {
+    let mut note = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: owner,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_USER | NIIF_LARGE_ICON | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME,
+        ..Default::default()
+    };
+    let fill = |to: &mut [u16], from: &str| {
+        let room = to.len() - 1; // keep the closing zero
+        to.iter_mut().zip(from.encode_utf16().take(room)).for_each(|(to, from)| *to = from);
+    };
+    fill(&mut note.szInfoTitle, title);
+    fill(&mut note.szInfo, text);
+    // The tray-icon crate keeps the icon's number to itself, but it is a small one.
+    (0..16).any(|number| {
+        note.uID = number;
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &note) }.as_bool()
+    })
 }
 
 // ------------------------------------------------------------------ the window, from outside

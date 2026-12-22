@@ -372,13 +372,13 @@ pub fn shell_name(source: &str) -> Option<String> {
 /// Windows only lets a program bring a window forward if it handled the latest input.
 ///
 /// An empty mouse move makes that us, and then we pass the right on to whatever opens next.
-pub fn let_next_window_in_front() {
+fn let_next_window_in_front() {
     let _ = send(&[mouse(MOUSEEVENTF_MOVE, 0, 0, 0)]);
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 /// Opens a path, link or app the way a double-click would.
-pub fn shell_open(target: &str) -> bool {
+fn shell_open(target: &str) -> bool {
     let result = unsafe {
         ShellExecuteW(None, PCWSTR::null(), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
     };

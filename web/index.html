@@ -55,7 +55,21 @@
 
   main { grid-area: main; min-height: 0; }
   main > section { height: 100%; display: flex; flex-direction: column; gap: 12px; }
-  .offline main { opacity: .4; pointer-events: none; }
+  main { transition: opacity .35s, transform .45s cubic-bezier(.3, 1.25, .5, 1), filter .35s; }
+  .offline main { opacity: .25; pointer-events: none; transform: scale(.985); }
+  .slow main { opacity: 0; }
+
+  /* ---- connecting: the phone's square reaches for the laptop's, and they join once it answers */
+  #link { position: fixed; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 0 24px; pointer-events: none; opacity: 0; transition: opacity .2s; font-size: 16px; }
+  #link span { max-width: 19em; text-align: center; }
+  #link svg { width: 150px; height: 104px; overflow: visible; stroke: none; }
+  #link .glass-a, #link .glass-b { fill: #7896dc3d; stroke: #c8d6ffd9; stroke-width: 1.6; }
+  #link .glass-b, #link .meet { transition: transform .55s cubic-bezier(.3, 1.5, .5, 1), opacity .3s .15s; }
+  #link .meet { fill: #147aff; stroke: #5ad7ff; stroke-width: 1.4; filter: drop-shadow(0 0 9px #0a6cff); }
+  .slow #link { opacity: 1; }
+  .offline #link .glass-b { transform: translate(-44px, -7px); animation: reach 2.4s ease-in-out infinite; }
+  .offline #link .meet { opacity: 0; transition: none; }
+  @keyframes reach { 50% { transform: translate(-35px, -7px); } }
 
   /* ---- levels: a thin track with a glass thumb that swells while it is held */
   .panel { padding: 5px 14px; }
@@ -80,15 +94,19 @@
   .muted output { color: #ffb4ae; }
 
   /* ---- keys */
-  #keys { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(68px, 1fr); gap: var(--gap); margin: 0 -6px -6px; padding: 0 6px 6px; overflow-y: auto; scrollbar-width: none; }
+  /* fitKeys picks --cols and --key (a key's shorter side) from the space there is. */
+  #keys { --cols: 4; --key: 84px; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: minmax(var(--low, 0), 1fr); gap: var(--gap); margin: 0 -6px -6px; padding: 0 6px 6px; overflow-y: auto; scrollbar-width: none; }
   #keys::-webkit-scrollbar, #sound::-webkit-scrollbar, #stats::-webkit-scrollbar { display: none; }
   .key {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-width: 0; padding: 6px 4px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 4px;
     transition: background-color .2s, transform .35s cubic-bezier(.3, 1.6, .5, 1);
   }
   .key:active { background: var(--bright); transform: scale(1.06); transition-duration: .08s; }
   .key svg, .key img { width: 30px; height: 30px; object-fit: contain; pointer-events: none; }
   .key span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--soft); }
+  #keys .key { gap: clamp(3px, var(--key) * .1, 12px); }
+  #keys .key svg, #keys .key img { width: clamp(24px, var(--key) * .36, 52px); height: clamp(24px, var(--key) * .36, 52px); }
+  #keys .key span { font-size: clamp(11.5px, var(--key) * .145, 16px); line-height: 1.3; }
   .key.off { background: var(--off); }
   .key.live { background: var(--call); }
   .key.on { background: #ffffffe6; color: #14181e; }
@@ -164,32 +182,85 @@
   nav > .lens .tabs { inset: 0 auto 0 0; width: calc(var(--count) * 100%); transform-origin: calc((var(--tab) + .5) * 100% / var(--count)) 50%; transform: translateX(calc(var(--tab) * -100% / var(--count))) scale(1.13); }
   nav > .lens button { color: #fff; }
 
+  .typing nav { display: none; }  /* the phone's keyboard is up */
+
   #toast { position: fixed; left: 14px; right: 14px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 84px); margin: auto; width: fit-content; max-width: 420px; padding: 11px 16px; border-radius: 14px; background: #fff; color: #17181b; font-size: 14px; box-shadow: 0 8px 24px #0006; }
 
+  /* ---- narrow: small phones and the outside of folding ones */
+  @media (max-width: 340px) {
+    :root { --gap: 8px; }
+    .level { grid-template-columns: 28px minmax(0, 1fr) 38px; gap: 8px; }
+    .panel { padding: 5px 10px; }
+    .tabs button { font-size: 10px; }
+    .tile { grid-template: "name now" auto "more more" auto "trend trend" 30px / minmax(0, 1fr) auto; padding: 10px 11px; }
+    .tile output { font-size: 20px; }
+    #apps > div { grid-template-columns: 24px minmax(0, 1fr) 46px 58px; gap: 8px; font-size: 13px; }
+    .row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+
+  /* ---- short and upright: small phones, or a browser with a lot of its own bars */
   @media (orientation: portrait) and (max-height: 640px) {
-    .level { height: 42px; }
-    #keys { grid-auto-rows: minmax(54px, 1fr); }
-    .key { gap: 3px; padding: 4px; }
-    .key svg, .key img { width: 24px; height: 24px; }
+    header { padding-bottom: 8px; }
+    main > section { gap: 10px; }
+    .level { height: 40px; }
     nav { height: 54px; margin-top: 10px; }
     #outputs .key { height: 66px; }
   }
+
+  /* ---- a phone on its side: the tabs move to the edge, so the little height there is goes to the page */
   @media (orientation: landscape) and (max-height: 520px) {
-    body { grid-template: "head nav" auto "problem problem" auto "main main" minmax(0, 1fr) / minmax(0, 1fr) 360px; }
-    header { padding: 10px 6px; justify-content: flex-start; gap: 20px; }
-    nav { margin: 0 0 10px; height: 44px; }
-    .tabs button { flex-direction: row; gap: 7px; font-size: 13px; }
-    .tabs svg { width: 20px; height: 20px; }
-    main > section { gap: 10px; }
-    #deck .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 0 14px; }
-    .level { height: 42px; }
-    #keys { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: minmax(60px, 1fr); }
-    .key { gap: 5px; }
-    .key svg, .key img { width: 26px; height: 26px; }
+    :root { --gap: 8px; --round: 18px; }
+    body { grid-template: "nav problem" auto "nav main" minmax(0, 1fr) / 66px minmax(0, 1fr); column-gap: 12px; }
+    header { display: none; }
+    main > section { gap: 8px; }
+    nav { margin: 0; height: 100%; max-height: 300px; align-self: center; }
+    .tabs { grid-template-columns: none; grid-template-rows: repeat(var(--count), minmax(0, 1fr)); }
+    .tabs svg { width: 22px; height: 22px; }
+    nav > .tabs { --cut: linear-gradient(#000 var(--from), transparent var(--from), transparent var(--to), #000 var(--to)); -webkit-mask: var(--cut); mask: var(--cut); }
+    nav > .lens { inset: 4px 4px auto; width: auto; height: calc((100% - 8px) / var(--count)); transform: translateY(calc(var(--tab) * 100%)); }
+    nav > .lens .tabs { inset: 0 0 auto; width: auto; height: calc(var(--count) * 100%); transform-origin: 50% calc((var(--tab) + .5) * 100% / var(--count)); transform: translateY(calc(var(--tab) * -100% / var(--count))) scale(1.08); }
+    .level { height: 40px; }
+    #deck .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 0 12px; }
+    /* Long pages run on under the home bar, so they end at the edge of the screen. */
+    #sound, #stats { height: calc(100% + max(10px, env(safe-area-inset-bottom))); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
     #sound:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto 1fr; align-items: start; }
     #sound #mixer { grid-column: 2; grid-row: 1 / 5; }
+    #outputs .key { height: 74px; }
     #stats:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+    #mouse:not([hidden]) { display: grid; grid-template: "type pad" auto "row pad" auto ". pad" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.25fr); column-gap: 12px; }
+    #pad { grid-area: pad; min-height: 0; height: 100%; }
+    #mouse .row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     #toast { bottom: 20px; }
+    /* With the phone's keyboard up there is only room for what is being typed. */
+    .typing { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
+    .typing #mouse:not([hidden]) { grid-template: "type row" auto "pad pad" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
+    .typing #mouse .row { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+    .typing #pad p { display: none; }
+  }
+
+  /* ---- tablets, unfolded phones and computers */
+  @media (min-width: 600px) and (min-height: 521px) {
+    :root { --gap: 14px; --round: 24px; }
+    body { padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); justify-items: center; }
+    header, main, #problem { width: 100%; max-width: 1080px; }
+    header { font-size: 15px; padding-bottom: 14px; }
+    main > section { gap: 16px; }
+    .panel { padding: 8px 20px; }
+    .level { height: 52px; gap: 14px; }
+    #deck .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
+    nav { width: min(100%, 480px); height: 66px; margin-top: 18px; border-radius: 33px !important; }
+    .tabs button { font-size: 12px; }
+    #outputs .key { height: 104px; }
+    #tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .tile { grid-template-rows: auto auto 48px; padding: 14px 18px 16px; }
+    .tile svg { height: 40px; }
+    .row button { height: 52px; font-size: 15px; }
+    #typing { height: 54px; }
+  }
+  /* Wide enough for two columns. */
+  @media (min-width: 900px) and (min-height: 521px) {
+    #sound:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto 1fr; align-items: start; }
+    #sound #mixer { grid-column: 2; grid-row: 1 / 5; }
   }
   @media (prefers-reduced-transparency: reduce) { .glass, .slider .lens { background-color: #2a3440; -webkit-backdrop-filter: none; backdrop-filter: none; } #wall { background: #0b0e13; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01s !important; } .key:active, #call:active { transform: none; } }
@@ -234,7 +305,7 @@
       <button class="glass" data-key="backspace" aria-label="Backspace"><svg viewBox="0 0 24 24"><path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7zM12 9.500l5 5m0-5-5 5"/></svg></button>
       <button class="glass" data-key="enter" aria-label="Enter"><svg viewBox="0 0 24 24"><path d="M20 5v8H5m5-5-5 5 5 5"/></svg></button>
     </div>
-    <div id="pad" class="glass"><p>Tap to click. Tap, then hold and move, to drag. Two fingers scroll, and a two-finger tap is a right-click.</p></div>
+    <div id="pad" class="glass"><p>Tap to click. Double-tap and hold to drag. Use two fingers to scroll or right-click.</p></div>
   </section>
 </main>
 
@@ -247,6 +318,11 @@
   </div>
   <div class="lens" aria-hidden="true"></div>
 </nav>
+<div id="link">
+  <svg viewBox="0 0 150 104" aria-hidden="true"><rect class="glass-a" x="62" y="6" width="66" height="60" rx="15"/><rect class="glass-b" x="39" y="29.500" width="57" height="55" rx="15"/>
+    <path class="meet" d="M62 29.500h19a15 15 0 0 1 15 15V66H77a15 15 0 0 1-15-15z"/></svg>
+  <span role="status"></span>
+</div>
 <div id="toast" role="alert" hidden></div>
 
 <script>
@@ -284,7 +360,7 @@ const ICONS = {
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.key}</svg>`;
 
 // ------------------------------------------------------------- connection
-let socket, lastHeard = 0, retry, downTimer, version = '', page, deckProblem = null, state = {}, callOutput = '';
+let socket, lastHeard = 0, retry, downTimer = 0, slowTimer = 0, version = '', page, deckProblem = null, state = {}, callOutput = '';
 
 function send(message) {
   if (socket?.readyState !== WebSocket.OPEN) return false;  // never save presses up for later
@@ -315,12 +391,18 @@ function connect() {
 
 function setOnline(online) {
   document.body.classList.toggle('offline', !online);
-  clearTimeout(downTimer);
-  if (online) return showProblem(deckProblem);
+  if (online) {
+    clearTimeout(downTimer); clearTimeout(slowTimer); downTimer = slowTimer = 0; linkSays('Connected');
+    // Let the squares meet before the buttons come back.
+    setTimeout(() => document.body.classList.contains('offline') || document.body.classList.remove('slow'), 550);
+    return showProblem(deckProblem);
+  }
   endTouch();
-  // A quick reconnect needs no message.
-  downTimer = setTimeout(() => showProblem("Can't reach the laptop. Check that it's awake, that Control Deck is open on it, and that it's on the same network as this phone. If the network is new, approve it in Control Deck first."), 1200);
+  // A quick reconnect needs no message. These run once, however often it tries again.
+  slowTimer ||= setTimeout(() => { linkSays('Connecting'); document.body.classList.add('slow'); }, 500);
+  downTimer ||= setTimeout(() => linkSays("Can't reach the laptop. Is Control Deck open, and are both on the same network?"), 5000);
 }
+const linkSays = text => $('link').querySelector('span').textContent = text;
 
 function showProblem(text) { $('problem').textContent = text || ''; $('problem').hidden = !text; }
 
@@ -360,8 +442,26 @@ function showDeck(message) {
     key.onclick = () => send({ t: 'press', id, version });
     return key;
   }));
+  fitKeys();
   showState(state);
 }
+
+// Whatever the screen and however many keys: the columns that make the keys largest without scrolling.
+function fitKeys() {
+  const keys = $('keys'), count = keys.childElementCount, gap = parseFloat(getComputedStyle(keys).columnGap) || 0;
+  const wide = keys.clientWidth - 12, high = keys.clientHeight - 6;  // minus its padding
+  if (!count || wide <= 0) return;
+  let best = null;
+  for (let cols = Math.min(2, count); cols <= count; cols++) {
+    const rows = Math.ceil(count / cols), w = (wide - gap * (cols - 1)) / cols, h = (high - gap * (rows - 1)) / rows;
+    if (best && w < 62) break;
+    // Too low to press: the page scrolls instead, with keys of a comfortable size.
+    const fits = h >= 52, score = fits ? 1000 + Math.min(w, h * 1.2) : Math.min(w, 80) - Math.abs(w - 80) / 10;
+    if (!best || score > best.score) best = { score, cols, low: fits ? '0px' : '60px', key: fits ? Math.min(w, h) : Math.min(w, 68) };
+  }
+  keys.style.setProperty('--cols', best.cols); keys.style.setProperty('--low', best.low); keys.style.setProperty('--key', `${best.key.toFixed(1)}px`);
+}
+new ResizeObserver(fitKeys).observe($('keys'));
 
 function flash(id) {
   const key = $('keys').children[id];
@@ -730,12 +830,14 @@ openTab(tabs.some(tab => tab.dataset.tab === lastTab) ? lastTab : 'deck');
 // The iPhone keyboard covers the page instead of resizing it. Shrink to what is still visible.
 window.visualViewport?.addEventListener('resize', () => {
   const keyboard = innerHeight - visualViewport.height > 120;
+  document.body.classList.toggle('typing', keyboard);
   document.body.style.setProperty('--height', keyboard ? `${visualViewport.height}px` : '100dvh');
   scrollTo(0, 0);
 });
 document.addEventListener('touchstart', () => {}, { passive: true });  // makes :active work on iPhone
 document.addEventListener('gesturestart', event => event.preventDefault());
 document.addEventListener('contextmenu', event => event.preventDefault());
+setOnline(false);
 connect();
 </script>
 </body>

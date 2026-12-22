@@ -185,7 +185,7 @@ impl Deck {
         format!("http://{}.local:{}/{}/", self.name.to_lowercase(), self.port, self.key)
     }
 
-    pub fn deck_file(&self) -> PathBuf {
+    fn deck_file(&self) -> PathBuf {
         self.home.join("deck.json")
     }
 
@@ -395,6 +395,12 @@ impl Deck {
     }
 
     // --------------------------------------------------- for the window on the laptop
+
+    /// Whether a phone could connect right now.
+    pub fn is_usable(&self) -> bool {
+        let now = self.snapshot();
+        now.problem.is_none() && !now.blocked && now.networks.iter().any(|network| network.connected && network.approved)
+    }
 
     pub fn snapshot(&self) -> Snapshot {
         let now = self.now();

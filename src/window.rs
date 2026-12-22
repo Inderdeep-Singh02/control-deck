@@ -6,10 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin, Rect,
-    RichText, Role, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin,
+    Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, lerp, pos2, remap_clamp, vec2,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
+use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+use windows::core::BOOL;
 
 use crate::firewall;
 use crate::link::{NetworkRow, Snapshot, Wish, write_line};
@@ -23,12 +25,18 @@ const TEXT: Color32 = Color32::from_rgb(230, 232, 235);
 const MUTED: Color32 = Color32::from_rgb(152, 158, 168);
 const BLUE: Color32 = Color32::from_rgb(30, 108, 196);
 const BLUE_HOVER: Color32 = Color32::from_rgb(43, 124, 214);
-const GREEN: Color32 = Color32::from_rgb(52, 199, 123);
 const AMBER: Color32 = Color32::from_rgb(232, 176, 70);
 
 fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
+
+/// Windows' own symbols.
+fn symbols() -> FontFamily {
+    FontFamily::Name("symbols".into())
+}
+const WIFI: &str = "\u{E701}";
+const POWER: &str = "\u{E7E8}";
 
 fn set_up(context: &egui::Context) {
     // Windows' own typeface, with egui's fonts behind it for anything it lacks.
@@ -43,6 +51,8 @@ fn set_up(context: &egui::Context) {
     };
     add("seguisb.ttf", "segoe semibold", semibold());
     add("segoeui.ttf", "segoe", FontFamily::Proportional);
+    let windows_10 = !std::path::Path::new("C:\\Windows\\Fonts\\SegoeIcons.ttf").exists();
+    add(if windows_10 { "segmdl2.ttf" } else { "SegoeIcons.ttf" }, "segoe symbols", symbols());
     context.set_fonts(fonts);
 
     let mut look = egui::Visuals::dark();
@@ -70,21 +80,27 @@ fn set_up(context: &egui::Context) {
     });
 }
 
-fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    let frame = Frame::new().fill(CARD).stroke(Stroke::new(1.0, EDGE)).corner_radius(14).inner_margin(Margin::same(18));
-    frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        add(ui);
+fn quiet(ui: &mut Ui, text: impl Into<String>, colour: Color32) {
+    ui.add(egui::Label::new(RichText::new(text).size(13.5).color(colour)).wrap());
+}
+
+/// One line of the settings list: a symbol, a name, and what can be done about it.
+fn row(ui: &mut Ui, symbol: &str, colour: Color32, name: impl FnOnce(&mut Ui), act: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), Layout::right_to_left(Align::Center), |ui| {
+        act(ui);
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let (spot, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+            ui.painter().text(spot.center(), Align2::CENTER_CENTER, symbol, FontId::new(16.0, symbols()), colour);
+            name(ui);
+        });
     });
-    ui.add_space(4.0);
 }
 
-fn heading(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).size(18.0).family(semibold()));
-}
-
-fn quiet(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).size(13.5).color(MUTED));
+/// A button that is only its text, for things that are rarely needed.
+fn text_button(ui: &mut Ui, text: &str, colour: Color32, label: String) -> egui::Response {
+    let button = ui.add(egui::Button::new(RichText::new(text).size(13.5).color(colour)).frame(false));
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    button
 }
 
 /// The one button that matters most.
@@ -100,28 +116,28 @@ fn main_button(ui: &mut Ui, text: &str, enabled: bool) -> bool {
 }
 
 fn switch(ui: &mut Ui, on: bool, label: &str) -> bool {
-    ui.horizontal(|ui| {
-        let (rect, response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
-        response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, label));
-        let place = ui.ctx().animate_bool_responsive(response.id, on);
-        let off = if response.hovered() { Color32::from_rgb(86, 93, 104) } else { Color32::from_rgb(70, 76, 86) };
-        let painter = ui.painter();
-        painter.rect_filled(rect, 11, off.lerp_to_gamma(GREEN, place));
-        if response.has_focus() {
-            painter.rect_stroke(rect.expand(3.0), 14, Stroke::new(2.0, BLUE_HOVER), egui::StrokeKind::Outside);
-        }
-        let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, place);
-        painter.circle_filled(pos2(x, rect.center().y), 8.0, Color32::WHITE);
-        let text = ui.add(egui::Label::new(label).selectable(false).sense(Sense::CLICK));
-        response.clicked() || text.clicked()
-    })
-    .inner
+    let (rect, response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, label));
+    let place = ui.ctx().animate_bool_responsive(response.id, on);
+    let off = if response.hovered() { Color32::from_rgb(86, 93, 104) } else { Color32::from_rgb(70, 76, 86) };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 11, off.lerp_to_gamma(BLUE_HOVER, place));
+    if response.has_focus() {
+        painter.rect_stroke(rect.expand(3.0), 14, Stroke::new(2.0, TEXT), StrokeKind::Outside);
+    }
+    let x = lerp(rect.left() + 11.0..=rect.right() - 11.0, place);
+    painter.circle_filled(pos2(x, rect.center().y), 8.0, Color32::WHITE);
+    response.clicked()
 }
 
-fn paint_code(ui: &mut Ui, code: &QrCode, side: f32) {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Code to scan with your phone"));
-    let painter = ui.painter();
+/// `open` runs from 0 to 1 while the code unfolds.
+fn paint_code(ui: &mut Ui, code: &QrCode, side: f32, open: f32) {
+    let (space, response) = ui.allocate_exact_size(vec2(side, side * open), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Code to scan with your phone or tablet"));
+    // It folds up from below, and never lies under the text that takes its place.
+    let rect = Rect::from_min_size(space.min, Vec2::splat(side));
+    let mut painter = ui.painter().with_clip_rect(space.intersect(ui.clip_rect()));
+    painter.multiply_opacity(open.powi(3));
     painter.rect_filled(rect, 10, Color32::WHITE);
     // Whole pixels, or thin lines appear between the squares.
     let (scale, count) = (ui.ctx().pixels_per_point(), code.size());
@@ -141,202 +157,380 @@ fn paint_code(ui: &mut Ui, code: &QrCode, side: f32) {
     }
 }
 
+/// A round light that fades out towards its edge.
+fn glow(painter: &egui::Painter, centre: egui::Pos2, radius: f32, colour: Color32) {
+    const SIDES: u32 = 40;
+    const RINGS: [(f32, f32); 4] = [(0.3, 0.75), (0.55, 0.36), (0.8, 0.09), (1.0, 0.0)];
+    let mut light = egui::Mesh::default();
+    light.colored_vertex(centre, colour);
+    for (ring, (reach, strength)) in RINGS.into_iter().enumerate() {
+        for side in 0..SIDES {
+            let turn = egui::emath::Rot2::from_angle(side as f32 / SIDES as f32 * std::f32::consts::TAU);
+            light.colored_vertex(centre + turn * vec2(radius * reach, 0.0), colour.gamma_multiply(strength));
+            let at = |ring: usize, side: u32| 1 + ring as u32 * SIDES + side % SIDES;
+            if ring == 0 {
+                light.add_triangle(0, at(0, side), at(0, side + 1));
+            } else {
+                light.add_triangle(at(ring - 1, side), at(ring, side), at(ring, side + 1));
+                light.add_triangle(at(ring - 1, side), at(ring, side + 1), at(ring - 1, side + 1));
+            }
+        }
+    }
+    painter.add(light);
+}
+
+/// The app's icon, alive. The phone's square reaches for the laptop's, and once a phone connects the
+/// two slide together and light up where they overlap.
+#[derive(Default)]
+struct Pair {
+    /// 0 is apart, 1 is joined. Moves like a spring, so a change of mind halfway looks natural.
+    at: f32,
+    speed: f32,
+    joined: Option<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mood {
+    Off,
+    Waiting,
+    Joined,
+}
+
+impl Pair {
+    /// Returns whether it is still moving.
+    fn step(&mut self, mood: Mood, time: f64, passed: f32, lively: bool) -> bool {
+        let goal = if mood == Mood::Joined { 1.0 } else { 0.0 };
+        if mood != Mood::Joined {
+            self.joined = None;
+        } else if self.joined.is_none() && self.at > 0.8 {
+            self.joined = Some(time);
+        }
+        if !lively {
+            (self.at, self.speed) = (goal, 0.0);
+            return false;
+        }
+        // Small steps, so a slow frame can't make the spring explode.
+        let mut left = passed.min(0.1);
+        while left > 0.0 {
+            let step = left.min(0.008);
+            self.speed += ((goal - self.at) * 95.0 - self.speed * 13.0) * step;
+            self.at += self.speed * step;
+            left -= step;
+        }
+        if (goal - self.at).abs() < 0.001 && self.speed.abs() < 0.001 {
+            (self.at, self.speed) = (goal, 0.0);
+        }
+        self.at != goal || self.joined.is_some_and(|since| time - since < 1.0)
+    }
+
+    fn paint(&self, painter: &egui::Painter, space: Rect, mood: Mood, time: f64, lively: bool) {
+        // Measured from the icon, which is 1254 wide: 718 is how tall the joined squares are.
+        let scale = space.height() / 718.0;
+        let (big, small) = (vec2(599.0, 549.0) * scale, vec2(519.0, 504.0) * scale);
+        let corner = (132.0 * scale).round() as u8;
+        let breath = if mood == Mood::Waiting && lively { 0.5 - (time * 2.6).cos() as f32 * 0.5 } else { 0.0 };
+        let apart = vec2(-720.0 + 95.0 * breath, 120.0);
+        let from_big = lerp(apart..=vec2(-247.0, 190.0), self.at) * scale;
+        let both = Rect::from_center_size(pos2(0.0, 0.0), big)
+            .union(Rect::from_center_size(from_big.to_pos2(), small));
+        let laptop = Rect::from_center_size(space.center() - both.center().to_vec2(), big);
+        let phone = Rect::from_center_size(laptop.center() + from_big, small);
+
+        let light = lerp(if mood == Mood::Off { 0.4 } else { 0.8 }..=1.0, self.at.clamp(0.0, 1.0));
+        let glass = |red, green, blue, strength: f32| {
+            Color32::from_rgba_unmultiplied(red, green, blue, (strength * light).clamp(0.0, 255.0) as u8)
+        };
+        let soft = |rect: Rect, corner: CornerRadius, colour, blur: f32| {
+            painter.add(egui::epaint::RectShape::filled(rect, corner, colour).with_blur_width(blur));
+        };
+        for square in [laptop, phone] {
+            painter.rect_filled(square, corner, glass(120, 155, 220, 46.0));
+        }
+        // A light that travels from the phone to the laptop while they look for each other.
+        if mood == Mood::Waiting && lively && self.at < 0.3 {
+            let way = (time / 1.9).fract() as f32;
+            let eased = way * way * (3.0 - 2.0 * way);
+            let strength = 255.0 * (way * std::f32::consts::PI).sin();
+            glow(painter, phone.center().lerp(laptop.center(), eased), 170.0 * scale, glass(40, 140, 255, strength));
+        }
+        let shared = laptop.intersect(phone);
+        if shared.is_positive() {
+            let shown = remap_clamp(self.at, 0.45..=0.95, 0.0..=1.0);
+            let shape = CornerRadius { nw: 0, ne: corner, sw: corner, se: 0 };
+            soft(shared.expand(26.0 * scale), CornerRadius::same(corner), glass(0, 92, 255, 200.0 * shown), 170.0 * scale);
+            painter.rect_filled(shared, shape, glass(20, 122, 255, 255.0 * shown));
+            let shine = shared.right_top() + vec2(-110.0, 110.0) * scale;
+            glow(painter, shine, 105.0 * scale, glass(70, 225, 255, 215.0 * shown));
+            painter.rect_stroke(shared, shape, Stroke::new(1.5, glass(90, 215, 255, 230.0 * shown)), StrokeKind::Inside);
+            // One ring goes out when they meet.
+            if let Some(since) = self.joined.filter(|_| lively) {
+                let age = (time - since) as f32;
+                if age < 0.9 {
+                    let ring = shared.expand(age.sqrt() * 330.0 * scale);
+                    let round = (corner as f32 + (ring.width() - shared.width()) / 2.0).min(255.0) as u8;
+                    let colour = glass(70, 160, 255, 150.0 * (1.0 - age / 0.9));
+                    painter.rect_stroke(ring, round, Stroke::new(2.0, colour), StrokeKind::Middle);
+                }
+            }
+        }
+        for square in [laptop, phone] {
+            painter.rect_stroke(square, corner, Stroke::new(1.5, glass(196, 212, 255, 205.0)), StrokeKind::Inside);
+        }
+    }
+}
+
+/// Whether Windows' "Animation effects" setting is on.
+fn animations_on() -> bool {
+    let mut on = BOOL(1);
+    let _ = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default())
+    };
+    on.as_bool()
+}
+
 struct Window {
     now: Arc<Mutex<Snapshot>>,
     code: Option<(String, QrCode)>,
     /// Windows is asking for permission right now.
     asking: Arc<AtomicBool>,
     refused: Arc<AtomicBool>,
-    pair_another: bool,
+    /// How many were connected when "Add another device" was clicked.
+    add_another: Option<usize>,
+    all_networks: bool,
     copied: Option<std::time::Instant>,
+    pair: Pair,
+    /// What the window says, and since when, so a change can fade in.
+    title: (String, f64),
+    // As tall as they were in the last frame, to centre one and leave room for the other.
+    stage_height: f32,
+    list_height: f32,
+    lively: bool,
+    /// When something last happened, so the animation can rest if nobody is looking.
+    stirred: f64,
 }
 
 fn wish(wish: Wish) {
     let _ = write_line(&mut std::io::stdout().lock(), &wish);
 }
 
-impl Window {
-    fn status(&self, ui: &mut Ui, now: &Snapshot) {
-        let usable = now.networks.iter().any(|network| network.connected && network.approved);
-        let (colour, text) = if now.problem.is_some() {
-            (AMBER, "Not running".to_string())
-        } else if !now.networks.iter().any(|network| network.connected) {
-            (MUTED, "Off, no network".into())
-        } else if !usable {
-            (MUTED, "Off on this network".into())
-        } else if now.blocked {
-            (AMBER, "Waiting for permission".into())
+/// What the window is about right now.
+enum Moment {
+    Problem(String),
+    NoNetwork,
+    NewNetwork(NetworkRow),
+    Firewall,
+    Scan,
+    Connected(usize),
+}
+
+impl Moment {
+    fn of(now: &Snapshot) -> Self {
+        let mut here = now.networks.iter().filter(|network| network.connected);
+        if let Some(problem) = &now.problem {
+            Self::Problem(problem.clone())
+        } else if here.clone().any(|network| network.approved) {
+            match (now.blocked, now.phones) {
+                (true, _) => Self::Firewall,
+                (false, 0) => Self::Scan,
+                (false, many) => Self::Connected(many),
+            }
         } else {
-            match now.phones {
-                0 => (MUTED, "On, waiting for your phone".into()),
-                1 => (GREEN, "Your phone is connected".into()),
-                many => (GREEN, format!("{many} phones are connected")),
-            }
+            here.next().map_or(Self::NoNetwork, |network| Self::NewNetwork(network.clone()))
+        }
+    }
+
+    fn title(&self) -> String {
+        match self {
+            Self::Problem(_) => "Not running".into(),
+            Self::NoNetwork => "No network".into(),
+            Self::NewNetwork(network) => format!("Is \"{}\" your network?", network.name),
+            Self::Firewall => "Let your phone in".into(),
+            Self::Scan => "Scan with your phone or tablet".into(),
+            Self::Connected(1) => "Connected".into(),
+            Self::Connected(many) => format!("{many} devices connected"),
+        }
+    }
+}
+
+impl Window {
+    fn stage(&mut self, ui: &mut Ui, now: &Snapshot, moment: &Moment) {
+        let (time, passed, busy) = ui.input(|input| (input.time, input.stable_dt, !input.events.is_empty()));
+        if busy {
+            self.stirred = time;
+        }
+        let awake = self.lively && time - self.stirred < 60.0;
+        let mood = match moment {
+            Moment::Scan => Mood::Waiting,
+            Moment::Connected(_) => Mood::Joined,
+            _ => Mood::Off,
         };
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Control Deck").size(24.0).family(semibold()));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(text).size(14.0).color(TEXT));
-                let (dot, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.5, colour);
-            });
+        let scanning = matches!(moment, Moment::Scan) || self.add_another.is_some();
+        let open = ui.ctx().animate_bool_with_time(ui.scope_id().with("code"), scanning, if self.lively { 0.35 } else { 0.0 });
+        let open = open * open * (3.0 - 2.0 * open);
+        let room = ui.available_height();
+
+        ui.add_space(((room - self.stage_height) / 2.0).max(0.0));
+        let top = ui.cursor().top();
+        let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), lerp(118.0..=84.0, open)), Sense::hover());
+        let moving = self.pair.step(mood, time, passed, self.lively);
+        self.pair.paint(ui.painter(), space, mood, time, awake);
+        ui.add_space(lerp(22.0..=12.0, open));
+
+        let title = if self.add_another.is_some() { Moment::Scan.title() } else { moment.title() };
+        if self.title.0 != title {
+            self.title = (title, time);
+            self.stirred = time;
+        }
+        let shown = if self.lively { ((time - self.title.1) / 0.3).min(1.0) as f32 } else { 1.0 };
+        ui.scope(|ui| {
+            ui.multiply_opacity(shown);
+            ui.add(egui::Label::new(RichText::new(&self.title.0).size(19.0).family(semibold())).wrap());
+            self.details(ui, now, moment, room, open);
         });
-        ui.add_space(6.0);
+        self.stage_height = ui.cursor().top() - ui.spacing().item_spacing.y - top;
+
+        if moving || shown < 1.0 {
+            ui.ctx().request_repaint();
+        } else if mood == Mood::Waiting && awake {
+            ui.ctx().request_repaint_after_secs(1.0 / 30.0); // plenty for something this slow
+        }
     }
 
-    fn ask_about(&self, ui: &mut Ui, network: &NetworkRow) {
-        card(ui, |ui| {
-            heading(ui, format!("Is \"{}\" your network?", network.name));
-            ui.label("The deck is off here until you approve it.");
-            quiet(
-                ui,
-                "Approve only your home Wi-Fi or your own hotspot. Where strangers share the network, someone could \
-                 copy your deck link and control this laptop.",
-            );
-            ui.add_space(4.0);
-            if main_button(ui, &format!("Approve \"{}\"", network.name), true) {
-                wish(Wish::Approve(network.id.clone()));
-            }
-        });
-    }
-
-    fn ask_firewall(&self, ui: &mut Ui, now: &Snapshot) {
-        card(ui, |ui| {
-            heading(ui, "Let your phone through Windows Firewall");
-            ui.label("Windows keeps phones out until you allow it. You only do this once.");
-            quiet(ui, "It opens one port, for this app only, to devices on the same network as the laptop.");
-            ui.add_space(4.0);
-            let asking = self.asking.load(Ordering::SeqCst);
-            if main_button(ui, if asking { "Waiting for your answer" } else { "Allow phones" }, !asking) {
-                self.refused.store(false, Ordering::SeqCst);
-                self.asking.store(true, Ordering::SeqCst);
-                let (asking, refused, port, context) =
-                    (self.asking.clone(), self.refused.clone(), now.port, ui.ctx().clone());
-                std::thread::spawn(move || {
-                    refused.store(!firewall::ask(crate::find_window(std::process::id()), port), Ordering::SeqCst);
-                    asking.store(false, Ordering::SeqCst);
-                    wish(Wish::LookAgain);
-                    context.request_repaint();
-                });
-            }
-            if self.refused.load(Ordering::SeqCst) {
-                ui.label(RichText::new("Nothing changed, so phones still can't connect.").color(AMBER));
-            }
-        });
-    }
-
-    fn pair(&mut self, ui: &mut Ui, now: &Snapshot) {
-        card(ui, |ui| {
-            if now.phones > 0 && !self.pair_another {
-                heading(ui, "You're all set");
-                ui.label("Open Deck from your phone's Home Screen whenever Control Deck is on.");
-                ui.add_space(4.0);
-                self.pair_another = ui.button("Pair another phone").clicked();
-                return;
-            }
-            heading(ui, "Open the deck on your iPhone");
+    fn details(&mut self, ui: &mut Ui, now: &Snapshot, moment: &Moment, room: f32, open: f32) {
+        let narrow = |ui: &mut Ui| ui.set_max_width(300.0);
+        if open > 0.0 {
             if self.code.as_ref().is_none_or(|(url, _)| *url != now.url) {
                 self.code = QrCode::encode_text(&now.url, QrCodeEcc::Medium).ok().map(|code| (now.url.clone(), code));
             }
-            ui.add_space(2.0);
-            ui.horizontal_top(|ui| {
-                if let Some((_, code)) = &self.code {
-                    paint_code(ui, code, 176.0);
-                    ui.add_space(8.0);
-                }
-                ui.vertical(|ui| {
-                    for (number, step) in [
-                        ("1", "Point the iPhone's Camera at this code and tap the link."),
-                        ("2", "In Safari, tap Share, then Add to Home Screen."),
-                        ("3", "From then on, open Deck from the Home Screen."),
-                    ] {
-                        ui.horizontal_top(|ui| {
-                            ui.label(RichText::new(number).color(MUTED));
-                            ui.add(egui::Label::new(step).wrap());
-                        });
-                    }
-                    ui.add_space(4.0);
-                    let fresh = self.copied.is_some_and(|at| at.elapsed().as_secs() < 2);
-                    if ui.button(if fresh { "Copied" } else { "Copy the link" }).clicked() {
-                        ui.ctx().copy_text(now.url.clone());
-                        self.copied = Some(std::time::Instant::now());
-                    }
-                    if fresh {
-                        ui.ctx().request_repaint_after_secs(0.5);
-                    }
+            ui.add_space(4.0 * open);
+            if let Some((_, code)) = &self.code {
+                paint_code(ui, code, (room - 200.0).clamp(140.0, 200.0), open);
+            }
+        }
+        match moment {
+            Moment::Problem(problem) => quiet(ui, problem, MUTED),
+            Moment::NoNetwork => quiet(ui, "Connect to Wi-Fi or your phone's hotspot.", MUTED),
+            Moment::NewNetwork(network) => {
+                ui.vertical_centered(|ui| {
+                    narrow(ui);
+                    quiet(ui, "Don't approve public or shared Wi-Fi. Someone on it could control this laptop.", MUTED);
                 });
-            });
-            quiet(ui, "Anyone with this link on an approved network can control the laptop, so don't share it.");
+                ui.add_space(8.0);
+                if main_button(ui, "Approve", true) {
+                    wish(Wish::Approve(network.id.clone()));
+                }
+            }
+            Moment::Firewall => {
+                let asking = self.asking.load(Ordering::SeqCst);
+                if self.refused.load(Ordering::SeqCst) {
+                    quiet(ui, "Nothing changed. Phones still can't connect.", AMBER);
+                } else {
+                    quiet(ui, "Windows asks for permission once.", MUTED);
+                }
+                ui.add_space(8.0);
+                if main_button(ui, if asking { "Waiting for your answer" } else { "Allow phones" }, !asking) {
+                    self.ask_firewall(ui.ctx(), now.port);
+                }
+            }
+            Moment::Scan | Moment::Connected(_) => {
+                ui.add_space(4.0);
+                if let Some(problem) = &now.deck_problem {
+                    quiet(ui, problem, AMBER);
+                }
+                match (moment, self.add_another) {
+                    (Moment::Connected(many), None) => {
+                        self.add_another = ui.button("Add another device").clicked().then_some(*many);
+                    }
+                    (Moment::Connected(_), Some(_)) => {
+                        if ui.button("Cancel").clicked() {
+                            self.add_another = None;
+                        }
+                    }
+                    _ => self.copy_link(ui, &now.url),
+                }
+            }
+        }
+    }
+
+    fn copy_link(&mut self, ui: &mut Ui, url: &str) {
+        let fresh = self.copied.is_some_and(|at| at.elapsed().as_secs() < 4);
+        if ui.button(if fresh { "Copied. Keep it private" } else { "Copy link" }).clicked() {
+            ui.ctx().copy_text(url.into());
+            self.copied = Some(std::time::Instant::now());
+        }
+        if fresh {
+            ui.ctx().request_repaint_after_secs(0.5);
+        }
+    }
+
+    fn ask_firewall(&self, context: &egui::Context, port: u16) {
+        self.refused.store(false, Ordering::SeqCst);
+        self.asking.store(true, Ordering::SeqCst);
+        let (asking, refused, context) = (self.asking.clone(), self.refused.clone(), context.clone());
+        std::thread::spawn(move || {
+            refused.store(!firewall::ask(crate::find_window(std::process::id()), port), Ordering::SeqCst);
+            asking.store(false, Ordering::SeqCst);
+            wish(Wish::LookAgain);
+            context.request_repaint();
         });
     }
 
-    fn networks(&self, ui: &mut Ui, rows: &[&NetworkRow]) {
-        card(ui, |ui| {
-            heading(ui, "Networks");
-            quiet(ui, "The deck only works on networks you've approved. Everywhere else it stays off.");
-            for network in rows {
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (text, change) = if network.approved {
-                            ("Remove", Wish::Remove(network.id.clone()))
-                        } else {
-                            ("Approve", Wish::Approve(network.id.clone()))
-                        };
-                        let button = ui.button(text);
-                        button.widget_info(|| {
-                            WidgetInfo::labeled(Role::Button, true, format!("{text} {}", network.name))
-                        });
-                        if button.clicked() {
-                            wish(change);
-                        }
-                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.add(egui::Label::new(&network.name).truncate());
-                            let state = if network.approved { "Approved" } else { "Not approved" };
-                            let here = if network.connected { ", connected now" } else { "" };
-                            quiet(ui, format!("{state}{here}"));
-                        });
-                    });
-                });
+    fn network(&self, ui: &mut Ui, network: &NetworkRow) {
+        let colour = if network.connected && network.approved { BLUE_HOVER } else { MUTED };
+        let name = |ui: &mut Ui| {
+            let name = ui.add(egui::Label::new(&network.name).truncate());
+            name.on_hover_text("The deck is off on every network you haven't approved.");
+        };
+        row(ui, WIFI, colour, name, |ui| {
+            if network.approved {
+                let button = text_button(ui, "Remove", MUTED, format!("Remove {}", network.name));
+                if button.on_hover_text("Turns the deck off on this network").clicked() {
+                    wish(Wish::Remove(network.id.clone()));
+                }
+            } else if text_button(ui, "Approve", BLUE_HOVER, format!("Approve {}", network.name)).clicked() {
+                wish(Wish::Approve(network.id.clone()));
             }
         });
+        ui.separator();
     }
 
-    fn settings(&self, ui: &mut Ui, now: &Snapshot) {
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
+    fn list(&mut self, ui: &mut Ui, now: &Snapshot, moment: &Moment) {
+        let frame = Frame::new().fill(CARD).stroke(Stroke::new(1.0, EDGE)).corner_radius(14);
+        frame.inner_margin(Margin::symmetric(16, 4)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::new(1.0, EDGE);
+            // The network being asked about is already on the stage.
+            let asked = |network: &NetworkRow| matches!(moment, Moment::NewNetwork(new) if new == network);
+            let (here, away): (Vec<_>, Vec<_>) =
+                now.networks.iter().filter(|network| !asked(network)).partition(|network| network.connected);
+            for network in here {
+                self.network(ui, network);
+            }
+            if !away.is_empty() {
+                let name = |ui: &mut Ui| {
+                    let many = if away.len() == 1 { "network" } else { "networks" };
+                    ui.label(format!("{} other {many}", away.len()));
+                };
+                row(ui, WIFI, MUTED, name, |ui| {
+                    let text = if self.all_networks { "Hide" } else { "Show" };
+                    if text_button(ui, text, MUTED, format!("{text} other networks")).clicked() {
+                        self.all_networks = !self.all_networks;
+                    }
+                });
+                ui.separator();
+                if self.all_networks {
+                    egui::ScrollArea::vertical().max_height(112.0).show(ui, |ui| {
+                        for network in away {
+                            self.network(ui, network);
+                        }
+                    });
+                }
+            }
+            row(ui, POWER, MUTED, |ui| drop(ui.label("Start with Windows")), |ui| {
                 if switch(ui, now.start_with_windows, "Start with Windows") {
                     wish(Wish::StartWithWindows(!now.start_with_windows));
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Edit buttons").on_hover_text("Opens deck.json. The phone updates when you save.").clicked()
-                    {
-                        wish(Wish::EditButtons);
-                    }
-                });
-            });
-            if let Some(problem) = &now.deck_problem {
-                ui.label(RichText::new(problem).color(AMBER));
-                quiet(ui, "Until it's fixed, the phone keeps the last buttons that worked.");
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Quit").clicked() {
-                    wish(Wish::Quit);
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new("Closing this window leaves the deck on, next to the clock. Quit turns it off.")
-                                .size(13.0)
-                                .color(MUTED),
-                        )
-                        .wrap(),
-                    );
-                });
             });
         });
     }
@@ -345,41 +539,22 @@ impl Window {
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let now = self.now.lock().unwrap().clone();
-        if now.phones == 0 {
-            self.pair_another = false;
-        }
-        let panel = egui::CentralPanel::default().frame(Frame::new().fill(BACK).inner_margin(Margin::same(20)));
+        let moment = Moment::of(&now);
+        // The code goes away by itself once the new device is in.
+        self.add_another = self.add_another.filter(|&then| matches!(moment, Moment::Connected(many) if many <= then));
+        let panel = egui::CentralPanel::default().frame(Frame::new().fill(BACK).inner_margin(Margin::same(16)));
         panel.show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.status(ui, &now);
-                if let Some(problem) = &now.problem {
-                    card(ui, |ui| {
-                        heading(ui, "Control Deck can't start yet");
-                        ui.label(problem);
-                    });
-                    self.settings(ui, &now);
-                    return;
-                }
-                let here = || now.networks.iter().filter(|network| network.connected);
-                let usable = here().any(|network| network.approved);
-                let unknown = here().find(|network| !network.approved);
-                match unknown {
-                    _ if usable && now.blocked => self.ask_firewall(ui, &now),
-                    _ if usable => self.pair(ui, &now),
-                    Some(network) => self.ask_about(ui, network),
-                    None => card(ui, |ui| {
-                        heading(ui, "This laptop isn't on a network");
-                        ui.label("Connect to your home Wi-Fi or your phone's hotspot.");
-                    }),
-                }
-                // The network being asked about is already at the top.
-                let rows: Vec<_> =
-                    now.networks.iter().filter(|&network| usable || Some(network) != unknown).collect();
-                if !rows.is_empty() {
-                    self.networks(ui, &rows);
-                }
-                self.settings(ui, &now);
-            });
+            let (all, before) = (ui.max_rect(), (self.stage_height, self.list_height));
+            let line = all.bottom() - self.list_height;
+            let below = Rect::from_min_max(pos2(all.left(), line), all.max);
+            let list = ui.scope_builder(UiBuilder::new().max_rect(below), |ui| self.list(ui, &now, &moment));
+            self.list_height = list.response.rect.height();
+            let above = Rect::from_min_max(all.min, pos2(all.right(), line - 12.0));
+            let centred = Layout::top_down(Align::Center);
+            ui.scope_builder(UiBuilder::new().max_rect(above).layout(centred), |ui| self.stage(ui, &now, &moment));
+            if before.0 == 0.0 || (before.1 - self.list_height).abs() > 0.5 {
+                ui.ctx().request_discard("measured the parts"); // draw again before anyone sees it
+            }
         });
     }
 }
@@ -393,8 +568,9 @@ pub fn run(title: &str, icon: &[u8]) {
     let now: Arc<Mutex<Snapshot>> = Arc::new(Mutex::new(first));
     let viewport = egui::ViewportBuilder::default()
         .with_title(title)
-        .with_inner_size([560.0, 730.0])
-        .with_min_inner_size([460.0, 360.0])
+        .with_inner_size([380.0, 560.0])
+        .with_min_inner_size([340.0, 480.0])
+        .with_maximize_button(false)
         .with_icon(eframe::icon_data::from_png_bytes(icon).expect("bad embedded icon"));
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
     let start = move |creation: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
@@ -417,8 +593,15 @@ pub fn run(title: &str, icon: &[u8]) {
             code: None,
             asking: Default::default(),
             refused: Default::default(),
-            pair_another: false,
+            add_another: None,
+            all_networks: false,
             copied: None,
+            pair: Pair::default(),
+            title: Default::default(),
+            stage_height: 0.0,
+            list_height: 0.0,
+            lively: animations_on(),
+            stirred: 0.0,
         }))
     };
     let _ = eframe::run_native(title, options, Box::new(start));
