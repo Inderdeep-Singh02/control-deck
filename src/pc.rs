@@ -10,7 +10,7 @@ use std::mem::{size_of, size_of_val};
 use std::sync::OnceLock;
 
 use serde_json::{Value, json};
-use windows::Win32::Foundation::SIZE;
+use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
@@ -18,6 +18,7 @@ use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Registry::*;
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
 use windows::Win32::System::Variant::VARIANT;
@@ -25,7 +26,9 @@ use windows::Win32::System::Wmi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BSTR, HSTRING, Interface, PCWSTR, PWSTR};
+use windows::core::{BSTR, HSTRING, Interface, PCWSTR, PWSTR, w};
+
+use crate::controls::App;
 
 /// Why something did not happen.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +65,11 @@ pub fn take_text(text: PWSTR) -> String {
 
 pub fn from_wide(text: &[u16]) -> String {
     String::from_utf16_lossy(&text[..text.iter().position(|&c| c == 0).unwrap_or(text.len())])
+}
+
+/// Call first on any thread that uses the rest of this file.
+pub fn prepare_thread() {
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
 }
 
 pub fn laptop_name() -> String {
@@ -385,6 +393,77 @@ fn shell_open(target: &str) -> bool {
     result.0 as usize > 32
 }
 
+/// Minutes of use by app ID, in lower case. Windows counts this for the Start menu's "Most used".
+fn time_used() -> HashMap<String, u64> {
+    const COUNTS: PCWSTR = w!(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\UserAssist\\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\\Count"
+    );
+    let (mut used, mut key) = (HashMap::new(), HKEY::default());
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, COUNTS, None, KEY_READ, &mut key).is_err() {
+            return used;
+        }
+        for index in 0.. {
+            let (mut name, mut length) = ([0u16; 1024], 1024);
+            let (mut entry, mut size) = ([0u8; 72], 72);
+            let name_room = Some(PWSTR(name.as_mut_ptr()));
+            match RegEnumValueW(key, index, name_room, &mut length, None, None, Some(entry.as_mut_ptr()), Some(&mut size)) {
+                ERROR_SUCCESS if size == 72 => {}
+                ERROR_SUCCESS | ERROR_MORE_DATA => continue, // some other kind of entry
+                _ => break,
+            }
+            let number = |at: usize| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap()) as u64;
+            // How often it was opened, and for how many milliseconds it was in front.
+            used.insert(unscramble(&from_wide(&name)).to_lowercase(), number(4) + number(12) / 60_000);
+        }
+        let _ = RegCloseKey(key);
+    }
+    used
+}
+
+/// Windows stores these names with every letter moved 13 places.
+fn unscramble(text: &str) -> String {
+    let turn = |letter: char| match letter {
+        'a'..='z' => ((letter as u8 - b'a' + 13) % 26 + b'a') as char,
+        'A'..='Z' => ((letter as u8 - b'A' + 13) % 26 + b'A') as char,
+        _ => letter,
+    };
+    text.chars().map(turn).collect()
+}
+
+/// Everything in the Start menu, by name.
+pub fn installed_apps() -> Vec<App> {
+    let (used, mut found) = (time_used(), Vec::new());
+    unsafe {
+        let Some(folder) = shell_item::<IShellItem>("shell:AppsFolder") else { return found };
+        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return found };
+        loop {
+            let (mut item, mut got) = ([None], 0);
+            if items.Next(&mut item, Some(&mut got)).is_err() {
+                break;
+            }
+            let [Some(item)] = item else { break };
+            let text = |form| item.GetDisplayName(form).ok().map(take_text).filter(|text| !text.is_empty());
+            let (Some(id), Some(name)) = (text(SIGDN_PARENTRELATIVEPARSING), text(SIGDN_NORMALDISPLAY)) else { continue };
+            // Programs also leave their websites, manuals and uninstallers here.
+            let ending = id.rsplit('.').next().unwrap_or_default().to_lowercase();
+            let is_document = matches!(&*ending, "chm" | "htm" | "html" | "md" | "pdf" | "rtf" | "txt" | "url");
+            if is_document || id.starts_with("http") || name.to_lowercase().starts_with("uninstall") {
+                continue;
+            }
+            let used = used.get(&id.to_lowercase()).copied().unwrap_or(0);
+            found.push(App { id, name, used });
+        }
+    }
+    found.sort_by_key(|app| app.name.to_lowercase());
+    found
+}
+
+/// A PNG of an app's own icon, or None.
+pub fn app_icon(app_id: &str) -> Option<Vec<u8>> {
+    shell_icon(&format!("shell:AppsFolder\\{app_id}"))
+}
+
 pub fn open_app(app_id: &str) -> Done {
     let source = format!("shell:AppsFolder\\{app_id}");
     if shell_item::<IShellItem>(&source).is_none() {
@@ -402,17 +481,16 @@ pub fn open_target(target: &str) -> Done {
     if shell_open(&expanded) { Ok(()) } else { say(format!("Couldn't open {target}")) }
 }
 
-/// A PNG, or None.
-pub fn shell_icon(source: &str) -> Option<Vec<u8>> {
-    const SIDE: i32 = 128;
-    let mut pixels = vec![0u8; (SIDE * SIDE * 4) as usize];
+/// `side` is how many pixels to ask for.
+fn shell_image(source: &str, side: i32) -> Option<image::RgbaImage> {
+    let mut pixels = vec![0u8; (side * side * 4) as usize];
     unsafe {
         let factory: IShellItemImageFactory = shell_item(source)?;
-        let bitmap = factory.GetImage(SIZE { cx: SIDE, cy: SIDE }, SIIGBF_ICONONLY).ok()?;
+        let bitmap = factory.GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY).ok()?;
         let header = BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: SIDE,
-            biHeight: -SIDE, // negative: top row first
+            biWidth: side,
+            biHeight: -side, // negative: top row first
             biPlanes: 1,
             biBitCount: 32,
             ..Default::default()
@@ -420,10 +498,10 @@ pub fn shell_icon(source: &str) -> Option<Vec<u8>> {
         let mut info = BITMAPINFO { bmiHeader: header, ..Default::default() };
         let screen = GetDC(None);
         let rows =
-            GetDIBits(screen, bitmap, 0, SIDE as u32, Some(pixels.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
+            GetDIBits(screen, bitmap, 0, side as u32, Some(pixels.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
         ReleaseDC(None, screen);
         let _ = DeleteObject(bitmap.into());
-        if rows != SIDE {
+        if rows != side {
             return None;
         }
     }
@@ -434,8 +512,27 @@ pub fn shell_icon(source: &str) -> Option<Vec<u8>> {
             *colour = if alpha == 0 { 0 } else { (*colour as u32 * 255 / alpha).min(255) as u8 };
         }
     }
-    let icon = image::RgbaImage::from_raw(SIDE as u32, SIDE as u32, pixels)?;
-    let (mut left, mut top, mut right, mut bottom) = (SIDE as u32, SIDE as u32, 0, 0);
+    image::RgbaImage::from_raw(side as u32, side as u32, pixels)
+}
+
+/// Whether Windows put a small icon in the middle of a large empty frame, as it does for old programs.
+fn is_framed(icon: &image::RgbaImage) -> bool {
+    let (side, inset) = (icon.width(), icon.width() / 6);
+    let clear = |x, y| icon.get_pixel(x, y)[3] < 40;
+    let around = (inset..side - inset).all(|at| {
+        clear(at, inset) && clear(at, side - 1 - inset) && clear(inset, at) && clear(side - 1 - inset, at)
+    });
+    let middle = side / 2;
+    around && (0..inset).any(|at| icon.get_pixel(middle, at)[3] > 0 || icon.get_pixel(at, middle)[3] > 0)
+}
+
+/// A PNG, or None.
+pub fn shell_icon(source: &str) -> Option<Vec<u8>> {
+    let mut icon = shell_image(source, 128)?;
+    if is_framed(&icon) {
+        icon = shell_image(source, 48)?;
+    }
+    let (mut left, mut top, mut right, mut bottom) = (icon.width(), icon.height(), 0, 0);
     for (x, y, pixel) in icon.enumerate_pixels() {
         if pixel[3] > 0 {
             (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1));
@@ -540,6 +637,16 @@ mod tests {
             assert!(parse_keys(wrong).is_err(), "{wrong}");
         }
         assert_eq!(parse_keys("win+bogus").unwrap_err(), "\"bogus\" is not a key I know in \"win+bogus\"");
+    }
+
+    #[test]
+    fn the_start_menu_can_be_read() {
+        prepare_thread();
+        let apps = installed_apps();
+        let files = apps.iter().find(|app| app.id == "Microsoft.Windows.Explorer").unwrap();
+        assert!(apps.len() > 20 && !files.name.is_empty());
+        assert!(app_icon(&files.id).is_some());
+        assert_eq!(unscramble("Zvpebfbsg.Jvaqbjf 3"), "Microsoft.Windows 3");
     }
 
     #[test]

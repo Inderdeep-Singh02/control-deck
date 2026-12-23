@@ -4,15 +4,18 @@
 
 mod autostart;
 mod buttons;
+mod controls;
 mod firewall;
 mod journal;
 mod link;
 mod media;
 mod networks;
 mod pc;
+mod picker;
 mod server;
 mod sound;
 mod stats;
+mod symbols;
 mod wallpaper;
 mod window;
 mod worker;

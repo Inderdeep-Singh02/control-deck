@@ -3,7 +3,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::pc;
 
@@ -30,6 +30,8 @@ pub struct Button {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deck {
     pub buttons: Vec<Button>,
+    /// The same, as written in the file.
+    pub written: Vec<Value>,
     /// Changes whenever the buttons do.
     pub version: String,
     pub call_output: String,
@@ -41,6 +43,7 @@ impl Default for Deck {
     fn default() -> Self {
         Self {
             buttons: Vec::new(),
+            written: Vec::new(),
             version: String::new(),
             call_output: "Headphones".into(),
             hide_outputs: Vec::new(),
@@ -61,15 +64,16 @@ pub fn read(path: &Path) -> Result<Deck, String> {
     parse(&std::fs::read_to_string(path).map_err(|_| "deck.json is missing")?)
 }
 
-fn parse(text: &str) -> Result<Deck, String> {
-    let file: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| {
+fn read_file(text: &str) -> Result<Value, String> {
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| {
         let reason = error.to_string();
         let reason = reason.split(" at line ").next().unwrap_or_default().to_string();
         format!("deck.json has a typo on line {}: {reason}", error.line())
-    })?;
-    let list = file["buttons"].as_array().ok_or("deck.json needs a \"buttons\" list")?;
-    let mut deck = Deck::default();
-    for (index, button) in list.iter().enumerate() {
+    })
+}
+
+pub fn parse_list(list: &[Value]) -> Result<Vec<Button>, String> {
+    let read = |(index, button): (usize, &Value)| {
         let label = button["label"].as_str().unwrap_or_default().to_string();
         let name = format!("Button {} (\"{label}\") in deck.json", index + 1);
         let used: Vec<_> = KINDS.iter().filter_map(|kind| Some((*kind, button.get(kind)?.as_str()))).collect();
@@ -90,8 +94,54 @@ fn parse(text: &str) -> Result<Deck, String> {
             "open" => Action::Open(text),
             _ => Action::Text(text),
         };
-        deck.buttons.push(Button { label, icon: button["icon"].clone(), action });
+        Ok(Button { label, icon: button["icon"].clone(), action })
+    };
+    list.iter().enumerate().map(read).collect()
+}
+
+/// Puts new buttons in deck.json and leaves the rest of the file as it was.
+pub fn save(path: &Path, buttons: &[Value]) -> Result<(), String> {
+    parse_list(buttons)?;
+    let problem = |error: std::io::Error| format!("deck.json could not be saved: {error}");
+    let mut file = Map::new();
+    if let Ok(text) = std::fs::read_to_string(path) {
+        match read_file(&text) {
+            Ok(Value::Object(known)) => file = known,
+            // Someone's work, even with a mistake in it.
+            _ => std::fs::rename(path, path.with_file_name("deck.broken.json")).map_err(problem)?,
+        }
     }
+    file.insert("buttons".into(), buttons.into());
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, lay_out(&file)).map_err(problem)?;
+    std::fs::rename(&temporary, path).map_err(problem)
+}
+
+/// One button per line, so the file stays easy to read and change by hand.
+fn lay_out(file: &Map<String, Value>) -> String {
+    let on_one_line = |button: &Value| match button.as_object() {
+        Some(parts) => {
+            let parts: Vec<_> = parts.iter().map(|(key, value)| format!("{}: {value}", json!(key))).collect();
+            format!("    {{ {} }}", parts.join(", "))
+        }
+        None => format!("    {button}"),
+    };
+    let entries: Vec<_> = file
+        .iter()
+        .map(|(key, value)| match value.as_array() {
+            Some(buttons) if key == "buttons" && !buttons.is_empty() => {
+                format!("  {}: [\n{}\n  ]", json!(key), buttons.iter().map(on_one_line).collect::<Vec<_>>().join(",\n"))
+            }
+            _ => format!("  {}: {}", json!(key), format!("{value:#}").replace('\n', "\n  ")),
+        })
+        .collect();
+    format!("{{\n{}\n}}\n", entries.join(",\n\n"))
+}
+
+fn parse(text: &str) -> Result<Deck, String> {
+    let file = read_file(text)?;
+    let list = file["buttons"].as_array().ok_or("deck.json needs a \"buttons\" list")?;
+    let mut deck = Deck { buttons: parse_list(list)?, written: list.clone(), ..Deck::default() };
     let mut hasher = DefaultHasher::new();
     file["buttons"].to_string().hash(&mut hasher);
     deck.version = format!("{:016x}", hasher.finish());
@@ -127,6 +177,31 @@ mod tests {
         assert_eq!(deck.buttons[1].face(), json!({"label": "", "icon": null, "do": null, "app": true}));
         assert_eq!((deck.call_output.as_str(), deck.hide_apps.len(), deck.hide_outputs.len()), ("Buds", 1, 0));
         assert_eq!(parse("{\"buttons\": []}").unwrap().call_output, "Headphones");
+    }
+
+    #[test]
+    fn saving_changes_only_the_buttons() {
+        let folder = std::env::temp_dir().join(format!("control_deck_buttons_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("deck.json");
+        std::fs::write(&path, r#"{"buttons": [{"do": "play"}], "sound": {"call_output": "Buds"}, "mine": [1]}"#).unwrap();
+        let new = [json!({"label": "A \"quoted\" name", "icon": "key", "keys": "a"}), json!({"app": "x\\y"})];
+        save(&path, &new).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\n    { \"label\": \"A \\\"quoted\\\" name\", \"icon\": \"key\", \"keys\": \"a\" },\n"), "{text}");
+        assert_eq!(read_file(&text).unwrap()["mine"], json!([1]));
+        let deck = read(&path).unwrap();
+        assert_eq!((deck.written.as_slice(), deck.call_output.as_str()), (&new[..], "Buds"));
+        // Nothing wrong is ever written, and saving again changes nothing.
+        assert!(save(&path, &[json!({"do": "explode"})]).is_err());
+        save(&path, &new).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        // A file with a typo is put aside, not lost.
+        std::fs::write(&path, "{oops").unwrap();
+        save(&path, &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join("deck.broken.json")).unwrap(), "{oops");
+        assert!(read(&path).unwrap().buttons.is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

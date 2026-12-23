@@ -28,7 +28,7 @@
 
   "sound": {
     "call_output": "Headphones",
-    "hide_outputs": ["Steam Streaming", "AI Noise-cancelling"],
+    "hide_outputs": ["Steam Streaming Microphone", "AI Noise-cancelling"],
     "hide_apps": ["Lenovo Professional Wireless"]
   }
 }

@@ -11,7 +11,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -39,13 +39,18 @@ use crate::link::{NetworkRow, Snapshot};
 use crate::networks::{self, Approved, Network};
 use crate::pc::{self, Done, Fault, say};
 use crate::worker::Worker;
-use crate::{firewall, media, sound, stats, wallpaper};
+use crate::{controls, firewall, media, sound, stats, wallpaper};
 
-const PAGE: &str = include_str!("../web/index.html");
+/// The page with its icons put in.
+static PAGE: LazyLock<String> = LazyLock::new(|| {
+    let icons = crate::symbols::FILE.trim().trim_start_matches('{').trim_end_matches('}');
+    include_str!("../web/index.html").replace("/*icons*/", icons)
+});
 const HOME_ICON: &[u8] = include_bytes!("../web/icon.png");
 /// Nothing that looks like something else.
 const KEY_LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 const MAX_TYPED: usize = 5000;
+const EARLIER: &str = "earlier-buttons.json";
 /// A phone that has been silent for this long is gone. It is asked every 10 seconds.
 const SILENCE: Duration = Duration::from_secs(16);
 
@@ -79,6 +84,7 @@ struct Now {
     deck: buttons::Deck,
     deck_problem: Option<String>,
     deck_time: Option<Option<SystemTime>>,
+    earlier_buttons: Vec<Value>,
     icons: HashMap<String, Option<Bytes>>,
     /// (what it was made from, JPEG)
     wallpaper: Option<((String, Option<SystemTime>), Bytes)>,
@@ -131,6 +137,12 @@ fn load_key(data: &Path) -> std::io::Result<String> {
     Ok(key)
 }
 
+/// The buttons from before the last ready-made layout.
+fn read_earlier(data: &Path) -> Vec<Value> {
+    let text = std::fs::read_to_string(data.join(EARLIER)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
 fn changed_at(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|file| file.modified()).ok()
 }
@@ -155,6 +167,7 @@ impl Deck {
                 deck: buttons::Deck::default(),
                 deck_problem: None,
                 deck_time: None,
+                earlier_buttons: read_earlier(&data),
                 icons: HashMap::new(),
                 wallpaper: None,
                 wanted: HashMap::new(),
@@ -172,7 +185,9 @@ impl Deck {
             next_phone: AtomicU64::new(1),
             home,
         };
-        deck.reload_buttons();
+        if deck.deck_file().exists() {
+            deck.reload_buttons();
+        }
         Ok(Arc::new(deck))
     }
 
@@ -210,6 +225,32 @@ impl Deck {
             }
         };
         true
+    }
+
+    /// A new laptop, or someone threw deck.json away: start with buttons for the apps they use.
+    async fn make_buttons(&self) {
+        let apps = self.windows.run(|| Ok(pc::installed_apps())).await.unwrap_or_default();
+        if let Some(first) = controls::layouts(&apps).into_iter().next() {
+            self.change_buttons(&first.buttons, false);
+        }
+    }
+
+    /// From the window on the laptop.
+    pub fn change_buttons(&self, buttons: &[Value], keep_present: bool) {
+        if keep_present {
+            let present = self.now().deck.written.clone();
+            if present != buttons {
+                let _ = std::fs::write(self.home.join("data").join(EARLIER), json!(present).to_string());
+                self.now().earlier_buttons = present;
+            }
+        }
+        if let Err(problem) = buttons::save(&self.deck_file(), buttons) {
+            log(&problem);
+            self.now().deck_problem = Some(problem);
+        }
+        if self.reload_buttons() {
+            self.broadcast(&self.deck_message(), false);
+        }
     }
 
     fn deck_message(&self) -> Value {
@@ -295,6 +336,9 @@ impl Deck {
 
     /// Keeps phones in step with changes made on the laptop itself.
     async fn watch(self: Arc<Self>) {
+        if !self.deck_file().exists() {
+            self.make_buttons().await;
+        }
         loop {
             if self.reload_buttons() {
                 self.broadcast(&self.deck_message(), false);
@@ -422,6 +466,8 @@ impl Deck {
             problem: now.problem.clone(),
             deck_problem: now.deck_problem.clone(),
             start_with_windows: false, // filled in by the tray
+            buttons: now.deck.written.clone(),
+            earlier_buttons: now.earlier_buttons.clone(),
         }
     }
 
@@ -790,7 +836,7 @@ async fn front_page(State(deck): Shared) -> Response {
 
 async fn deck_page(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {
     deck.from_phone(&key)?;
-    Ok((PAGE_HEADERS, axum::response::Html(PAGE)).into_response())
+    Ok((PAGE_HEADERS, axum::response::Html(PAGE.as_str())).into_response())
 }
 
 async fn home_icon(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {

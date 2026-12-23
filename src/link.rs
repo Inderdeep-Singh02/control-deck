@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::journal::log;
 use crate::server::Deck;
@@ -23,7 +24,7 @@ pub struct NetworkRow {
 }
 
 /// Everything the window shows.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 pub struct Snapshot {
     /// What the phone opens. Whoever has it can control the laptop, so it never goes in a log.
     pub url: String,
@@ -34,6 +35,10 @@ pub struct Snapshot {
     pub problem: Option<String>,
     pub deck_problem: Option<String>,
     pub start_with_windows: bool,
+    /// As written in deck.json.
+    pub buttons: Vec<Value>,
+    /// What they were before the person picked a ready-made layout.
+    pub earlier_buttons: Vec<Value>,
 }
 
 /// What the person asked for in the window.
@@ -43,6 +48,9 @@ pub enum Wish {
     Remove(String),
     LookAgain,
     StartWithWindows(bool),
+    Buttons(Vec<Value>),
+    /// The same, but keeps the present ones to go back to.
+    Layout(Vec<Value>),
 }
 
 pub fn write_line<T: Serialize>(to: &mut impl Write, message: &T) -> std::io::Result<()> {
@@ -133,6 +141,8 @@ impl WindowProcess {
             Wish::Approve(id) => self.deck.approve(&id, true),
             Wish::Remove(id) => self.deck.approve(&id, false),
             Wish::LookAgain => self.deck.look_again(),
+            Wish::Buttons(buttons) => self.deck.change_buttons(&buttons, false),
+            Wish::Layout(buttons) => self.deck.change_buttons(&buttons, true),
             Wish::StartWithWindows(on) => {
                 if let Err(error) = autostart::set(on) {
                     log(format!("could not change Start with Windows: {}", error.message()));

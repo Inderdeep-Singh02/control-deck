@@ -53,25 +53,30 @@ Processor, memory, graphics cards, disk, network and the ten apps using the most
 
 ## Change the buttons
 
-Open `deck.json`, next to the app, change it and save. The phone updates within a second or two, and it tells you if there is a mistake.
-Each button has a `label` and exactly one of these:
+In the window, next to **Buttons**, click **Change**. The phone follows right away.
+
+- Drag a button to move it. Click it to rename or remove it.
+- **+** adds an app, a control, a website or a shortcut. For the last two, type it in the search field, such as
+  `youtube.com` or `ctrl+shift+t`. The apps you use most come first; that count comes from Windows and stays on the laptop.
+- **Layouts** are ready-made sets: Everyday, Most used apps, Music, Calls, Work, Browser and Slides. Your own
+  arrangement is kept as **Your earlier buttons**, so you can try them freely.
+
+A new laptop starts with the Everyday layout, made from the apps it has.
+
+### By hand
+
+The buttons are in `deck.json`, next to the app. Change it and save, and the phone updates within a second or two. It
+tells you if there is a mistake. Each button has a `label` and exactly one of these:
 
 | Action | Example | What it does |
 | --- | --- | --- |
-| `app` | `"app": "Chrome"` | Opens an app, with its own icon |
+| `app` | `"app": "Chrome"` | Opens an app by its ID, with its own icon |
 | `keys` | `"keys": "ctrl+shift+t"` | Presses a shortcut |
 | `open` | `"open": "https://youtube.com"` | Opens a website, file or folder |
 | `text` | `"text": "Thanks!"` | Types text |
 | `do` | `"do": "mic"` | `play`, `next`, `previous`, `mute`, `mic`, `lock` or `call` |
 
-For an app, use its ID. This lists them all:
-
-```powershell
-Get-StartApps | Sort-Object Name
-```
-
-For the other actions, `icon` can be `previous`, `play`, `next`, `sound`, `mic`, `screenshot`, `switch`, `lock`,
-`snap-left`, `snap-right`, `windows`, `desktop`, `call`, `headphones`, `speakers`, `sun`, `link`, `text`, `star` or `key`.
+For the other actions, `icon` can be any name in `web/icons.json`.
 
 The `sound` part of the same file sets which output call mode uses, and hides outputs and apps you never need.
 Names only have to match the beginning (for outputs, any part) of what Windows shows.
@@ -103,11 +108,13 @@ cargo build --release
 | `src/main.rs` | Starts everything, tray icon, one copy at a time |
 | `src/server.rs` | The web server, phone messages and network rules |
 | `src/window.rs`, `src/link.rs` | The window, which is its own process so it only uses memory while open |
+| `src/picker.rs`, `src/controls.rs` | Changing the buttons; the controls and layouts to choose from |
+| `src/buttons.rs` | Reads and writes `deck.json` |
 | `src/media.rs`, `src/youtube.rs` | Play, pause and skip |
 | `src/sound.rs`, `src/pc.rs` | Outputs and mixer; keys, mouse, volume, brightness, apps |
 | `src/stats.rs` | The Stats page's numbers |
 | `src/networks.rs`, `src/firewall.rs` | Where the deck may be used |
-| `web/index.html` | The phone's page, built into the program |
+| `web/index.html`, `web/icons.json` | The phone's page and the icons, built into the program |
 
 `--port` and `--home <folder>` run a second copy for testing, with its own `deck.json` and `data`.
 `ControlDeck.exe --forget-phones`, run as administrator, removes the firewall rule.

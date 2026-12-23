@@ -6,39 +6,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin,
+    self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin,
     Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, lerp, pos2, remap_clamp, vec2,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
 use windows::core::BOOL;
 
-use crate::firewall;
 use crate::link::{NetworkRow, Snapshot, Wish, write_line};
+use crate::picker::Picker;
+use crate::{firewall, symbols};
 
 const BACK: Color32 = Color32::from_rgb(14, 16, 19);
-const CARD: Color32 = Color32::from_rgb(23, 26, 31);
-const EDGE: Color32 = Color32::from_rgb(38, 42, 49);
-const CONTROL: Color32 = Color32::from_rgb(36, 41, 48);
-const CONTROL_HOVER: Color32 = Color32::from_rgb(48, 54, 63);
-const TEXT: Color32 = Color32::from_rgb(230, 232, 235);
-const MUTED: Color32 = Color32::from_rgb(152, 158, 168);
+pub const CARD: Color32 = Color32::from_rgb(23, 26, 31);
+pub const EDGE: Color32 = Color32::from_rgb(38, 42, 49);
+pub const CONTROL: Color32 = Color32::from_rgb(36, 41, 48);
+pub const CONTROL_HOVER: Color32 = Color32::from_rgb(48, 54, 63);
+pub const TEXT: Color32 = Color32::from_rgb(230, 232, 235);
+pub const MUTED: Color32 = Color32::from_rgb(152, 158, 168);
 const BLUE: Color32 = Color32::from_rgb(30, 108, 196);
-const BLUE_HOVER: Color32 = Color32::from_rgb(43, 124, 214);
-const AMBER: Color32 = Color32::from_rgb(232, 176, 70);
+pub const BLUE_HOVER: Color32 = Color32::from_rgb(43, 124, 214);
+pub const AMBER: Color32 = Color32::from_rgb(232, 176, 70);
 
-fn semibold() -> FontFamily {
+pub fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
 
-/// Windows' own symbols.
-fn symbols() -> FontFamily {
-    FontFamily::Name("symbols".into())
-}
-const WIFI: &str = "\u{E701}";
-const POWER: &str = "\u{E7E8}";
-
-fn set_up(context: &egui::Context) {
+pub fn set_up(context: &egui::Context) {
     // Windows' own typeface, with egui's fonts behind it for anything it lacks.
     let mut fonts = FontDefinitions::default();
     let mut add = |file: &str, name: &str, family: FontFamily| {
@@ -51,8 +45,6 @@ fn set_up(context: &egui::Context) {
     };
     add("seguisb.ttf", "segoe semibold", semibold());
     add("segoeui.ttf", "segoe", FontFamily::Proportional);
-    let windows_10 = !std::path::Path::new("C:\\Windows\\Fonts\\SegoeIcons.ttf").exists();
-    add(if windows_10 { "segmdl2.ttf" } else { "SegoeIcons.ttf" }, "segoe symbols", symbols());
     context.set_fonts(fonts);
 
     let mut look = egui::Visuals::dark();
@@ -80,7 +72,7 @@ fn set_up(context: &egui::Context) {
     });
 }
 
-fn quiet(ui: &mut Ui, text: impl Into<String>, colour: Color32) {
+pub fn quiet(ui: &mut Ui, text: impl Into<String>, colour: Color32) {
     ui.add(egui::Label::new(RichText::new(text).size(13.5).color(colour)).wrap());
 }
 
@@ -90,14 +82,14 @@ fn row(ui: &mut Ui, symbol: &str, colour: Color32, name: impl FnOnce(&mut Ui), a
         act(ui);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let (spot, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-            ui.painter().text(spot.center(), Align2::CENTER_CENTER, symbol, FontId::new(16.0, symbols()), colour);
+            symbols::paint(ui, symbol, spot.center(), 18.0, colour);
             name(ui);
         });
     });
 }
 
 /// A button that is only its text, for things that are rarely needed.
-fn text_button(ui: &mut Ui, text: &str, colour: Color32, label: String) -> egui::Response {
+pub fn text_button(ui: &mut Ui, text: &str, colour: Color32, label: String) -> egui::Response {
     let button = ui.add(egui::Button::new(RichText::new(text).size(13.5).color(colour)).frame(false));
     button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
     button
@@ -299,6 +291,8 @@ struct Window {
     all_networks: bool,
     copied: Option<std::time::Instant>,
     pair: Pair,
+    /// While the person is changing the buttons.
+    picker: Option<Picker>,
     /// What the window says, and since when, so a change can fade in.
     title: (String, f64),
     // As tall as they were in the last frame, to centre one and leave room for the other.
@@ -309,7 +303,7 @@ struct Window {
     stirred: f64,
 }
 
-fn wish(wish: Wish) {
+pub fn wish(wish: Wish) {
     let _ = write_line(&mut std::io::stdout().lock(), &wish);
 }
 
@@ -481,7 +475,7 @@ impl Window {
             let name = ui.add(egui::Label::new(&network.name).truncate());
             name.on_hover_text("The deck is off on every network you haven't approved.");
         };
-        row(ui, WIFI, colour, name, |ui| {
+        row(ui, "wifi", colour, name, |ui| {
             if network.approved {
                 let button = text_button(ui, "Remove", MUTED, format!("Remove {}", network.name));
                 if button.on_hover_text("Turns the deck off on this network").clicked() {
@@ -512,7 +506,7 @@ impl Window {
                     let many = if away.len() == 1 { "network" } else { "networks" };
                     ui.label(format!("{} other {many}", away.len()));
                 };
-                row(ui, WIFI, MUTED, name, |ui| {
+                row(ui, "wifi", MUTED, name, |ui| {
                     let text = if self.all_networks { "Hide" } else { "Show" };
                     if text_button(ui, text, MUTED, format!("{text} other networks")).clicked() {
                         self.all_networks = !self.all_networks;
@@ -527,7 +521,13 @@ impl Window {
                     });
                 }
             }
-            row(ui, POWER, MUTED, |ui| drop(ui.label("Start with Windows")), |ui| {
+            row(ui, "grid", MUTED, |ui| drop(ui.label("Buttons")), |ui| {
+                if text_button(ui, "Change", BLUE_HOVER, "Change the buttons".into()).clicked() {
+                    self.picker = Some(Picker::new(ui.ctx(), self.lively));
+                }
+            });
+            ui.separator();
+            row(ui, "power", MUTED, |ui| drop(ui.label("Start with Windows")), |ui| {
                 if switch(ui, now.start_with_windows, "Start with Windows") {
                     wish(Wish::StartWithWindows(!now.start_with_windows));
                 }
@@ -543,6 +543,14 @@ impl eframe::App for Window {
         // The code goes away by itself once the new device is in.
         self.add_another = self.add_another.filter(|&then| matches!(moment, Moment::Connected(many) if many <= then));
         let panel = egui::CentralPanel::default().frame(Frame::new().fill(BACK).inner_margin(Margin::same(16)));
+        if let Some(picker) = &mut self.picker {
+            let stay = panel.show(ui, |ui| ui.push_id(picker.page(), |ui| picker.show(ui, &now)).inner).inner;
+            if !stay {
+                self.picker = None;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         panel.show(ui, |ui| {
             let (all, before) = (ui.max_rect(), (self.stage_height, self.list_height));
             let line = all.bottom() - self.list_height;
@@ -597,6 +605,7 @@ pub fn run(title: &str, icon: &[u8]) {
             all_networks: false,
             copied: None,
             pair: Pair::default(),
+            picker: None,
             title: Default::default(),
             stage_height: 0.0,
             list_height: 0.0,

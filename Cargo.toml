@@ -12,8 +12,9 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 eframe = "0.38.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 qrcodegen = "1.8.0"
+resvg = { version = "0.51.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 tokio = { version = "1.55.0", features = ["rt", "net", "sync", "time", "macros"] }
 tray-icon = "0.28.0"
 windows = { version = "0.101.0", features = [
