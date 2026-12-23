@@ -163,7 +163,7 @@ pub fn find_output(name: &str) -> Option<String> {
 // --------------------------------------------------------------------- mixer
 
 /// (the Start menu ID if it is a Store app, the program's path)
-fn source_of(pid: u32) -> Option<(Option<String>, String)> {
+pub fn source_of(pid: u32) -> Option<(Option<String>, String)> {
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return Some((None, pc::protected_program(pid)?));

@@ -19,10 +19,9 @@ use windows::core::{HSTRING, PCWSTR};
 
 use super::pc::{NtQuerySystemInformation, from_wide, processors};
 use super::sound;
+use crate::busiest::{self, Usage};
 use crate::fault::{Done, Fault};
 
-/// Apps by processor, and as many by memory.
-const SHOWN: usize = 10;
 /// Not programs, so they have no icon or description.
 const WINDOWS: [&str; 4] = ["System", "Secure System", "Registry", "Memory Compression"];
 
@@ -374,15 +373,6 @@ pub fn stop() -> Done {
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Usage {
-    program: String,
-    pid: u32,
-    /// Percent of the whole processor.
-    processor: f64,
-    memory: i64,
-}
-
 fn busiest_apps(before: &HashMap<u32, Process>, now: &HashMap<u32, Process>, seconds: f64) -> Vec<Usage> {
     let mut apps = HashMap::<&str, Usage>::new();
     let mut pids: Vec<_> = now.keys().copied().collect();
@@ -403,13 +393,7 @@ fn busiest_apps(before: &HashMap<u32, Process>, now: &HashMap<u32, Process>, sec
     for app in &mut apps {
         app.processor = (app.processor / 1e5 / seconds / processors() as f64 * 10.0).round() / 10.0;
     }
-    apps.sort_by(|a, b| b.memory.cmp(&a.memory));
-    let by_memory: Vec<_> = apps.iter().take(SHOWN).cloned().collect();
-    apps.sort_by(|a, b| b.processor.total_cmp(&a.processor));
-    apps.truncate(SHOWN);
-    let more: Vec<_> = by_memory.into_iter().filter(|app| !apps.contains(app)).collect();
-    apps.extend(more);
-    apps
+    busiest::pick(apps)
 }
 
 #[cfg(test)]
@@ -464,6 +448,6 @@ mod tests {
         let reading = stats.read().unwrap();
         assert!(reading["processes"].as_u64().unwrap() > 20);
         assert!(reading["memory"]["used"].as_u64().unwrap() < reading["memory"]["total"].as_u64().unwrap());
-        assert!(reading["apps"].as_array().unwrap().len() >= SHOWN);
+        assert!(reading["apps"].as_array().unwrap().len() >= 10);
     }
 }

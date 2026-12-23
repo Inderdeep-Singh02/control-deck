@@ -1,0 +1,15 @@
+//! Everything that only works on Macs. src/on_windows answers the same questions for Windows.
+
+mod audio;
+pub mod autostart;
+mod facts;
+pub mod firewall;
+pub mod here;
+pub mod host;
+mod layout;
+pub mod media;
+pub mod pc;
+mod private;
+pub mod shortcuts;
+pub mod sound;
+pub mod stats;

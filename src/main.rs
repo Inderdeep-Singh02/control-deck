@@ -2,6 +2,7 @@
 //! Lives next to the clock. It is on while it is open, and off once you quit it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod busiest;
 mod buttons;
 mod controls;
 mod fault;

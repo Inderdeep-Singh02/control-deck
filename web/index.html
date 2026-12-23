@@ -502,6 +502,8 @@ $('call').onclick = () => send({ t: 'call' });
 
 const appLevels = new Map();
 function showApps(apps) {
+  const none = $('mixer').querySelector('p');
+  if (!apps) { none.hidden = true; return; }  // Macs have no volume per app
   for (const [id, level] of appLevels) if (!apps.some(app => app.id === id)) { level.element.remove(); appLevels.delete(id); }
   apps.forEach((app, index) => {
     if (!appLevels.has(app.id)) {
@@ -518,7 +520,7 @@ function showApps(apps) {
     if (place !== level.element) $('mixer').insertBefore(level.element, place || null);
     level.show(app.volume, app.muted);
   });
-  $('mixer').querySelector('p').hidden = apps.some(app => app.id !== 'system');
+  none.hidden = apps.some(app => app.id !== 'system');
 }
 
 // Sliders follow how far the finger moves, not where it lands, so a stray tap can't blast the volume.

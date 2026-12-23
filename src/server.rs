@@ -463,8 +463,9 @@ impl Deck {
             blocked: now.blocked,
             problem: now.problem.clone(),
             deck_problem: now.deck_problem.clone(),
-            starts_by_itself: false, // these two are filled in by the tray
+            starts_by_itself: false, // these three are filled in by link.rs
             needs_access: false,
+            called: 0,
             buttons: now.deck.written.clone(),
             earlier_buttons: now.earlier_buttons.clone(),
         }

@@ -28,6 +28,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BSTR, HSTRING, Interface, PCWSTR, PWSTR, w};
 
+use super::open_apps;
 use crate::controls::App;
 use crate::fault::{Done, Fault, say};
 
@@ -460,13 +461,17 @@ pub fn app_icon(app_id: &str) -> Option<Vec<u8>> {
     shell_icon(&format!("shell:AppsFolder\\{app_id}"))
 }
 
+/// If it is already open, brings back the window used last.
 pub fn open_app(app_id: &str) -> Done {
     let source = format!("shell:AppsFolder\\{app_id}");
     if shell_item::<IShellItem>(&source).is_none() {
         return say("That app isn't installed on this laptop.");
     }
     let_next_window_in_front();
-    if shell_open(&source) { Ok(()) } else { say("Windows couldn't open that app.") }
+    if open_apps::bring_back(app_id) || shell_open(&source) {
+        return Ok(());
+    }
+    say("Windows couldn't open that app.")
 }
 
 pub fn open_target(target: &str) -> Done {

@@ -288,6 +288,8 @@ struct Window {
     stage_height: f32,
     list_height: f32,
     lively: bool,
+    /// Compared with the deck's own count to learn when to come forward.
+    called: Option<u32>,
     /// They would rather not let us press keys yet.
     later: bool,
     /// When something last happened, so the animation can rest if nobody is looking.
@@ -542,6 +544,16 @@ impl Window {
 }
 
 impl eframe::App for Window {
+    /// Also runs while nobody can see the window.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // On Windows the deck does this from outside. A Mac only lets a program bring itself forward.
+        let now = self.now.lock().unwrap().called;
+        if cfg!(target_os = "macos") && self.called.replace(now).is_some_and(|before| before != now) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let now = self.now.lock().unwrap().clone();
         let moment = Moment::of(&now, self.later);
@@ -615,6 +627,7 @@ pub fn run(title: &str, icon: &[u8]) {
             stage_height: 0.0,
             list_height: 0.0,
             lively: host::animations_on(),
+            called: None,
             later: false,
             stirred: 0.0,
         }))

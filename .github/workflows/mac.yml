@@ -1,0 +1,39 @@
+# Tests the Mac version on a real Mac and makes the app. Only runs when started by hand, under
+# Actions > Mac app > Run workflow. The app is then at the bottom of that run's page.
+name: Mac app
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Addresses the tests pretend to be networks
+        run: |
+          sudo ifconfig lo0 alias 127.0.0.2
+          sudo ifconfig lo0 alias 127.0.0.3
+      - name: Test
+        run: cargo test --locked -- --nocapture
+      - name: Make the app
+        run: ./build-mac.sh universal
+      - name: Try it
+        run: |
+          home="$RUNNER_TEMP/deck"
+          "target/mac/Control Deck.app/Contents/MacOS/ControlDeck" --home "$home" --port 8799 > "$RUNNER_TEMP/out.txt" 2>&1 &
+          sleep 15
+          kill -0 $! || { cat "$RUNNER_TEMP/out.txt"; exit 1; }
+          cat "$RUNNER_TEMP/out.txt" "$home/data/log.txt"
+          pgrep -f -- --window
+          sudo screencapture -x target/mac/screen.png || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Control Deck for Mac
+          path: |
+            target/mac/Control-Deck.zip
+            target/mac/screen.png
+          if-no-files-found: error

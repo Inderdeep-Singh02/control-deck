@@ -4,6 +4,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,6 +41,8 @@ pub struct Snapshot {
     pub buttons: Vec<Value>,
     /// What they were before the person picked a ready-made layout.
     pub earlier_buttons: Vec<Value>,
+    /// How often the person asked for the window while it was open.
+    pub called: u32,
 }
 
 /// What the person asked for in the window.
@@ -70,11 +73,12 @@ pub struct WindowProcess {
     child: Arc<Mutex<Option<Child>>>,
     /// Called when the person closes the window.
     closed: Arc<dyn Fn() + Send + Sync>,
+    called: Arc<AtomicU32>,
 }
 
 impl WindowProcess {
     pub fn new(deck: Arc<Deck>, closed: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { deck, child: Default::default(), closed: Arc::new(closed) }
+        Self { deck, child: Default::default(), closed: Arc::new(closed), called: Default::default() }
     }
 
     pub fn open(&self) {
@@ -82,6 +86,7 @@ impl WindowProcess {
         if let Some(child) = slot.as_mut()
             && matches!(child.try_wait(), Ok(None))
         {
+            self.called.fetch_add(1, Ordering::Relaxed);
             host::bring_to_front(child.id());
             return;
         }
@@ -99,7 +104,7 @@ impl WindowProcess {
         *slot = Some(child);
         drop(slot);
 
-        let deck = self.deck.clone();
+        let (deck, called) = (self.deck.clone(), self.called.clone());
         std::thread::spawn(move || {
             let mut last = None;
             let mut quiet = 0;
@@ -107,6 +112,7 @@ impl WindowProcess {
                 let now = Snapshot {
                     starts_by_itself: autostart::is_on(),
                     needs_access: !host::may_press_keys(),
+                    called: called.load(Ordering::Relaxed),
                     ..deck.snapshot()
                 };
                 quiet += 1;

@@ -4,6 +4,8 @@ Turns your phone or tablet into a control deck for this laptop: volume, brightne
 page with a volume mixer, live stats, and a trackpad with typing. It needs nothing installed: it opens a web page that
 the app serves. Any iPhone, iPad or Android with a browser works, upright or sideways.
 
+This page is about Windows. For a MacBook, read [On a Mac](#on-a-mac) too.
+
 It works on the same Wi-Fi, the phone's hotspot or the USB cable. Nothing goes through the internet.
 
 ## Use it
@@ -36,6 +38,11 @@ it's fine to leave it running when you take the laptop out.
 - You approve each network once. Your hotspot may ask once for the cable and once for Wi-Fi.
 - If you get a new router, Windows sees a new network, so approve it again.
 - To take an approval back, click **Remove** in the window. Phones on that network are cut off immediately.
+
+## App buttons
+
+An app's button opens it. If it is already open, the button brings back the window you used last, also when it was
+minimised.
 
 ## The Sound page
 
@@ -70,7 +77,7 @@ tells you if there is a mistake. Each button has a `label` and exactly one of th
 
 | Action | Example | What it does |
 | --- | --- | --- |
-| `app` | `"app": "Chrome"` | Opens an app by its ID, with its own icon |
+| `app` | `"app": "Chrome"` | Opens an app by its ID, or brings back the window you used last if it is already open |
 | `keys` | `"keys": "ctrl+shift+t"` | Presses a shortcut |
 | `open` | `"open": "https://youtube.com"` | Opens a website, file or folder |
 | `text` | `"text": "Thanks!"` | Types text |
@@ -80,6 +87,38 @@ For the other actions, `icon` can be any name in `web/icons.json`.
 
 The `sound` part of the same file sets which output call mode uses, and hides outputs and apps you never need.
 Names only have to match the beginning (for outputs, any part) of what Windows shows.
+
+## On a Mac
+
+The same app, made for macOS 12 and later. **It has not run on a real Mac yet**, so expect a few rough edges.
+
+To make it, copy this folder without `data` (that is this laptop's own key) to a Mac that has [Rust](https://rustup.rs)
+and run `./build-mac.sh`. The app is then in
+`target/mac`. With `./build-mac.sh universal` it works on every Mac, Apple and Intel. Then:
+
+1. Move **Control Deck** to Applications and open it. macOS stops it once, because it doesn't come from a registered
+   developer. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+2. **Approve** the network you're on.
+3. **Let your phone press keys**: the window opens the right list in System Settings, where you turn on Control Deck.
+   After an update you may have to remove it from that list and add it again.
+4. **Scan the code** with your phone's camera.
+
+Its icon is in the menu bar at the top. Click it to open the window or to quit.
+
+What is different:
+
+- **No volume per app.** macOS has none, so the Sound page shows the main volume and the outputs.
+- **App buttons** bring back all windows of an open app, with the one you used last in front.
+- **Play/Pause** presses the media key, and macOS picks the player. After pausing, the phone can go on saying "Pause"
+  for a while, because many apps keep their sound open.
+- **Call mode** moves all sound to your headphones, because a Mac has no separate output for calls.
+- **Brightness** is for the MacBook's own screen.
+- **Networks** are shown by their router's address, such as "Wi-Fi (192.168.1.1)".
+- **The background** is Apple's standard picture if you use one of its moving wallpapers.
+- Its files are in `~/Library/Application Support/Control Deck`.
+
+Worth trying first on a real Mac: shortcuts such as Last app and Space left, typing a long text, call mode with Music or
+Spotify, and the menu bar icon.
 
 ## The look
 
@@ -110,11 +149,18 @@ cargo build --release
 | `src/window.rs`, `src/link.rs` | The window, which is its own process so it only uses memory while open |
 | `src/picker.rs`, `src/controls.rs` | Changing the buttons; the controls and layouts to choose from |
 | `src/buttons.rs` | Reads and writes `deck.json` |
-| `src/media.rs`, `src/youtube.rs` | Play, pause and skip |
-| `src/sound.rs`, `src/pc.rs` | Outputs and mixer; keys, mouse, volume, brightness, apps |
-| `src/stats.rs` | The Stats page's numbers |
-| `src/networks.rs`, `src/firewall.rs` | Where the deck may be used |
+| `src/networks.rs` | Which networks are approved |
+| `src/on_windows`, `src/on_mac` | Everything that is different per system, with the same functions in both |
+| &nbsp;&nbsp;`pc.rs`, `sound.rs`, `media.rs` | Keys, mouse, volume, brightness and apps; outputs and mixer; play, pause and skip |
+| &nbsp;&nbsp;`stats.rs`, `here.rs`, `firewall.rs` | The Stats page's numbers; the networks the laptop is on; letting phones in |
+| &nbsp;&nbsp;`host.rs`, `shortcuts.rs` | Starting, quitting and the window; the shortcuts to choose from |
+| &nbsp;&nbsp;`on_windows/open_apps.rs` | Bringing back the window of an app that is open |
+| &nbsp;&nbsp;`on_mac/private.rs`, `on_mac/layout.rs` | What Apple has no official way for; where letters are on the keyboard |
 | `web/index.html`, `web/icons.json` | The phone's page and the icons, built into the program |
 
 `--port` and `--home <folder>` run a second copy for testing, with its own `deck.json` and `data`.
 `ControlDeck.exe --forget-phones`, run as administrator, removes the firewall rule.
+
+`.github/workflows/mac.yml` tests and makes the Mac app on GitHub's computers, for when there is no Mac around. It only
+runs when started by hand. From Windows, `cargo check --target aarch64-apple-darwin --all-targets` at least finds typing
+mistakes in the Mac parts.

@@ -14,10 +14,8 @@ thread_local! {
     static DRAWN: RefCell<HashMap<(String, u32), TextureHandle>> = RefCell::default();
 }
 
-/// White, `side` pixels wide. An unknown name gets the picture of a key, like on the phone.
-fn draw(name: &str, side: u32) -> Option<ColorImage> {
-    let known: Value = serde_json::from_str(FILE).ok()?;
-    let shapes = known.get(name).or(known.get("key"))?.as_str()?;
+/// What goes inside a 24 by 24 <svg>, in white and `side` pixels wide.
+fn drawn(shapes: &str, side: u32) -> Option<tiny_skia::Pixmap> {
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" color="white" fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{shapes}</svg>"#
     );
@@ -25,6 +23,19 @@ fn draw(name: &str, side: u32) -> Option<ColorImage> {
     let mut picture = tiny_skia::Pixmap::new(side, side)?;
     let scale = side as f32 / 24.0;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut picture.as_mut());
+    Some(picture)
+}
+
+/// The same as red, green, blue and alpha, for a menu bar that picks its own colour.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn render(shapes: &str, side: u32) -> Option<Vec<u8>> {
+    Some(drawn(shapes, side)?.data().chunks_exact(4).flat_map(|pixel| [0, 0, 0, pixel[3]]).collect())
+}
+
+/// An unknown name gets the picture of a key, like on the phone.
+fn draw(name: &str, side: u32) -> Option<ColorImage> {
+    let known: Value = serde_json::from_str(FILE).ok()?;
+    let picture = drawn(known.get(name).or(known.get("key"))?.as_str()?, side)?;
     Some(ColorImage::from_rgba_premultiplied([side as usize; 2], picture.data()))
 }
 

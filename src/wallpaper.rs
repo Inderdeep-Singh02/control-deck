@@ -20,7 +20,13 @@ fn open(path: &str) -> Option<RgbImage> {
 
 /// As a JPEG.
 pub fn dimmed(path: &str) -> Option<Vec<u8>> {
-    let mut image = open(path).or_else(|| open(&pc::readable_wallpaper(path)?))?;
+    let from_copy = || {
+        let copy = pc::readable_wallpaper(path)?;
+        let image = open(&copy);
+        let _ = std::fs::remove_file(copy);
+        image
+    };
+    let mut image = open(path).or_else(from_copy)?;
     dim(&mut image);
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 86).encode_image(&image).ok()?;

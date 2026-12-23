@@ -1,0 +1,307 @@
+//! Starting, staying on and quitting, the menu bar, and bringing our window forward.
+
+use std::cell::RefCell;
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use dispatch2::DispatchQueue;
+use eframe::egui::{FontData, FontTweak, epaint::text::VariationCoords};
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent,
+    NSEventModifierFlags, NSEventType, NSRunningApplication, NSWorkspace,
+};
+use objc2_core_foundation::{
+    CFBoolean, CFDictionary, CFRetained, CFString, CFUserNotification, kCFUserNotificationNoteAlertLevel,
+};
+use objc2_foundation::{NSActivityOptions, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo, NSString};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+use crate::symbols;
+
+pub const START_BY_ITSELF: &str = "Open at login";
+/// Said when the window is closed for the first time.
+pub const HOW_TO_QUIT: &str = "To turn it off, click its icon in the menu bar and choose Quit.";
+
+/// Where deck.json and data are. An app on a Mac may not keep anything next to itself.
+pub fn home() -> PathBuf {
+    std::env::home_dir().unwrap_or_default().join("Library/Application Support/Control Deck")
+}
+
+/// Macs need no other jobs from this program.
+pub fn errand(_arguments: &[String], _port: u16) -> Option<i32> {
+    None
+}
+
+// -------------------------------------------------------------- opened again
+
+thread_local! {
+    /// What to do when the person opens the app while it is already on. Only used on the main thread.
+    static OPEN: RefCell<Option<Arc<dyn Fn() + Send + Sync>>> = const { RefCell::new(None) };
+    /// macOS doesn't keep this alive for us.
+    static LISTENER: RefCell<Option<Retained<Listener>>> = const { RefCell::new(None) };
+}
+
+define_class!(
+    // SAFETY: NSObject has no special rules for its subclasses, and Listener doesn't implement Drop.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ControlDeckListener"]
+    struct Listener;
+
+    unsafe impl NSObjectProtocol for Listener {}
+
+    unsafe impl NSApplicationDelegate for Listener {
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn launched(&self, _: &NSNotification) {
+            stop(self.mtm()); // for prepare, which only waits for this
+        }
+
+        /// Finder, Spotlight and the Dock don't start a second copy but tell the first.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn opened_again(&self, _app: &NSApplication, _visible: bool) -> bool {
+            if let Some(open) = OPEN.with_borrow(|open| open.clone()) {
+                open();
+            }
+            false
+        }
+    }
+);
+
+/// Call first in the long-running part, on the main thread.
+pub fn prepare() {
+    let main = MainThreadMarker::new().expect("not on the main thread");
+    let app = NSApplication::sharedApplication(main);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // in the menu bar, not in the Dock
+    let listener: Retained<Listener> = unsafe { msg_send![Listener::alloc(main), init] };
+    app.setDelegate(Some(ProtocolObject::from_ref(&*listener)));
+    LISTENER.set(Some(listener));
+    app.run(); // until it has launched: an icon made earlier can go missing over full-screen apps
+    // Without a window in sight, macOS would slow us down, and the trackpad with us. The laptop may still sleep.
+    let reason = NSString::from_str("Phones can connect at any moment");
+    let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep;
+    std::mem::forget(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &reason));
+}
+
+pub fn message(text: &str) {
+    notice("Control Deck", text);
+}
+
+/// A small message that doesn't hold anything up. Returns whether macOS took it.
+fn notice(title: &str, text: &str) -> bool {
+    let [title, text, button] = [title, text, "OK"].map(CFString::from_str);
+    CFUserNotification::display_notice(
+        0.0,
+        kCFUserNotificationNoteAlertLevel,
+        None,
+        None,
+        None,
+        Some(&title),
+        Some(&text),
+        Some(&button),
+    ) == 0
+}
+
+/// Proof that this is the only copy.
+pub struct OnlyOne {
+    listener: UnixListener,
+    /// Lets go by itself when the program ends, however that happens.
+    _lock: File,
+}
+
+/// None if it is already running. That one then shows its window.
+pub fn only_one(port: u16) -> Option<OnlyOne> {
+    // This folder belongs to this person alone.
+    let door = std::env::temp_dir().join(format!("control-deck-{port}"));
+    let start = || -> std::io::Result<Option<OnlyOne>> {
+        std::fs::create_dir_all(home())?;
+        let lock = File::create(home().join(format!("running-{port}")))?;
+        if lock.try_lock().is_err() {
+            return Ok(None);
+        }
+        let _ = std::fs::remove_file(&door); // left behind by the previous copy
+        Ok(Some(OnlyOne { listener: UnixListener::bind(&door)?, _lock: lock }))
+    };
+    match start() {
+        Ok(Some(only_one)) => return Some(only_one),
+        Ok(None) => {}
+        Err(error) => {
+            message(&format!("Control Deck can't start: {error}"));
+            return None;
+        }
+    }
+    // The other copy may have started only just now.
+    for _ in 0..20 {
+        if let Ok(mut other) = UnixStream::connect(&door) {
+            let _ = other.read(&mut [0]); // until it has heard us
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    None
+}
+
+impl OnlyOne {
+    /// Calls `open` whenever the person starts the app again.
+    pub fn when_opened_again(self, open: impl Fn() + Send + Sync + 'static) {
+        let open: Arc<dyn Fn() + Send + Sync> = Arc::new(open);
+        OPEN.set(Some(open.clone()));
+        std::thread::spawn(move || {
+            let all = self; // the lock, too
+            for _ in all.listener.incoming().flatten() {
+                open();
+            }
+        });
+    }
+}
+
+// ------------------------------------------------------------ staying on, quitting
+
+/// Makes `run` return.
+fn stop(main: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(main);
+    app.stop(None);
+    // It only notices once something else happens.
+    let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined,
+        NSPoint::new(0.0, 0.0),
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        0,
+        0,
+        0,
+    );
+    if let Some(event) = event {
+        app.postEvent_atStart(&event, true);
+    }
+}
+
+/// Can be called from any thread. Ends `run_until_quit`.
+pub fn quit() {
+    DispatchQueue::main().exec_async(|| stop(MainThreadMarker::new().expect("not on the main thread")));
+}
+
+pub fn run_until_quit() {
+    if let Some(main) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(main).run();
+    }
+}
+
+/// The icon in the menu bar. A click opens the menu, like every other icon there.
+pub fn tray_icon() -> TrayIconBuilder {
+    const SQUARES: &str = r#"<rect x="2.5" y="8.5" width="13" height="13" rx="3.6"/><rect x="8.5" y="2.5" width="13" height="13" rx="3.6"/>"#;
+    // Only its shape counts: macOS makes it black or white, whichever can be seen.
+    // 18 points, twice as fine for sharp screens.
+    let icon = symbols::render(SQUARES, 36).and_then(|pixels| Icon::from_rgba_with_scale(pixels, 36, 36, 2.0).ok());
+    TrayIconBuilder::new().with_icon_templated(icon.expect("bad built-in icon"))
+}
+
+/// Says something to the person at the laptop. Returns whether macOS took it.
+pub fn teller(_tray: &TrayIcon) -> impl Fn(&str, &str) -> bool + Send + Sync + 'static {
+    notice
+}
+
+// ------------------------------------------------------------------ the window
+
+pub fn bring_to_front(process: u32) {
+    if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(process as libc::pid_t) {
+        app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
+}
+
+/// The window comes forward by itself when it opens.
+pub fn allow_in_front(_process: u32) {}
+
+pub fn without_console(command: &mut Command) -> &mut Command {
+    command
+}
+
+/// Whether "Reduce motion" is off.
+pub fn animations_on() -> bool {
+    !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// The Mac's own typeface, which has every weight in one file.
+pub fn typeface(semibold: bool) -> Option<FontData> {
+    let font = std::fs::read("/System/Library/Fonts/SFNS.ttf").ok()?;
+    let weight = if semibold { 600.0 } else { 400.0 };
+    let tweak = FontTweak { coords: VariationCoords::new([(b"wght", weight)]), ..Default::default() };
+    Some(FontData::from_owned(font).tweak(tweak))
+}
+
+// ------------------------------------------------------------- pressing keys
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> u8;
+    fn AXIsProcessTrustedWithOptions(options: Option<&CFDictionary<CFString, CFBoolean>>) -> u8;
+}
+
+/// Whether the person has let us press keys and move the mouse.
+pub fn may_press_keys() -> bool {
+    unsafe { AXIsProcessTrusted() != 0 }
+}
+
+/// Puts us in the list of programs that want to, and shows that list.
+pub fn ask_for_access() {
+    let prompt = CFString::from_str("AXTrustedCheckOptionPrompt");
+    let options: CFRetained<CFDictionary<CFString, CFBoolean>> =
+        CFDictionary::from_slices(&[&*prompt], &[CFBoolean::new(true)]);
+    unsafe { AXIsProcessTrustedWithOptions(Some(&options)) };
+    let list = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+    let _ = Command::new("/usr/bin/open").arg(list).status();
+}
+
+// ------------------------------------------------------------------ odds and ends
+
+pub fn fill_random(bytes: &mut [u8]) -> std::io::Result<()> {
+    unsafe { libc::arc4random_buf(bytes.as_mut_ptr().cast(), bytes.len()) };
+    Ok(())
+}
+
+/// Year, month, day, hour, minute and second.
+pub fn local_time() -> [u16; 6] {
+    unsafe {
+        let (now, mut parts) = (libc::time(std::ptr::null_mut()), std::mem::zeroed::<libc::tm>());
+        libc::localtime_r(&now, &mut parts);
+        let [year, month] = [parts.tm_year + 1900, parts.tm_mon + 1];
+        [year, month, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec].map(|part| part as u16)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_random_numbers_and_typeface_are_there() {
+        let [year, month, day, hour, minute, second] = local_time();
+        assert!(year >= 2026 && (1..=12).contains(&month) && (1..=31).contains(&day));
+        assert!(hour < 24 && minute < 60 && second < 61);
+        let mut bytes = [0; 32];
+        fill_random(&mut bytes).unwrap();
+        assert_ne!(bytes, [0; 32]);
+        assert!(typeface(true).is_some() && typeface(false).is_some());
+        println!("may press keys: {}, animations: {}", may_press_keys(), animations_on());
+    }
+
+    #[test]
+    fn a_second_copy_wakes_the_first() {
+        let port = 18799;
+        let (heard, hearing) = std::sync::mpsc::channel();
+        let first = only_one(port).unwrap();
+        first.when_opened_again(move || heard.send(()).unwrap());
+        assert!(only_one(port).is_none());
+        hearing.recv_timeout(Duration::from_secs(5)).unwrap();
+        let _ = std::fs::remove_file(home().join(format!("running-{port}")));
+    }
+}
