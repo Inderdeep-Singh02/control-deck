@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -20,10 +20,13 @@ const NEWS: &str = "https://raw.githubusercontent.com/Inderdeep-Singh02/control-
 /// Where people can download it by hand.
 pub const PAGE: &str = "https://github.com/Inderdeep-Singh02/control-deck/releases";
 
-/// The laptop may not be online yet right after it starts.
+/// It looks when the window opens, and now and then for those who never open it.
+const AGAIN: Duration = Duration::from_secs(4 * 60 * 60);
+/// The laptop may not be online yet right after it starts. Every further try waits twice as long.
 const FIRST: Duration = Duration::from_secs(20);
-const AGAIN: Duration = Duration::from_secs(12 * 60 * 60);
-const AFTER_TROUBLE: Duration = Duration::from_secs(30 * 60);
+const LONGEST: Duration = Duration::from_secs(30 * 60);
+/// Opening the window over and over doesn't ask over and over.
+const REST: Duration = Duration::from_secs(10);
 
 /// What the window says about it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -38,34 +41,54 @@ pub enum Update {
 pub struct Updates {
     data: PathBuf,
     found: Mutex<(Option<Update>, Option<News>)>,
+    /// Whether somebody wants to know now.
+    asked: Mutex<bool>,
+    asking: Condvar,
 }
 
 impl Updates {
     /// `tell` shows the person a message, once per version.
     pub fn watch(home: &Path, wanted: impl Fn() -> bool + Send + 'static, tell: impl Fn(&str) + Send + 'static) -> Arc<Self> {
-        let me = Arc::new(Self { data: home.join("data"), found: Default::default() });
+        let me = Arc::new(Self { data: home.join("data"), found: Default::default(), asked: Default::default(), asking: Default::default() });
         let watching = me.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(FIRST);
-            let mut last_trouble = String::new();
+            watching.wait(FIRST);
+            let (mut last_trouble, mut next_try) = (String::new(), FIRST);
             loop {
                 let mut pause = AGAIN;
                 if wanted() {
                     match look() {
-                        Ok(news) => watching.heard(news, &tell),
+                        Ok(news) => {
+                            watching.heard(news, &tell);
+                            next_try = FIRST;
+                        }
                         Err(error) => {
                             if error != last_trouble {
                                 log(format!("could not look for updates: {error}"));
                                 last_trouble = error;
                             }
-                            pause = AFTER_TROUBLE;
+                            pause = next_try;
+                            next_try = (next_try * 2).min(LONGEST);
                         }
                     }
                 }
-                std::thread::sleep(pause);
+                std::thread::sleep(REST);
+                watching.wait(pause - REST);
             }
         });
         me
+    }
+
+    /// For when the window opens: it should know about a version that came out a minute ago.
+    pub fn look_now(&self) {
+        *self.asked.lock().unwrap() = true;
+        self.asking.notify_one();
+    }
+
+    /// Ends early if somebody asks, or already has.
+    fn wait(&self, pause: Duration) {
+        let asked = self.asked.lock().unwrap();
+        *self.asking.wait_timeout_while(asked, pause, |asked| !*asked).unwrap().0 = false;
     }
 
     fn heard(&self, news: News, tell: impl Fn(&str)) {
@@ -173,4 +196,36 @@ fn fetch(address: &str, what: &Download, to: &Path, progress: impl Fn(u8)) -> Re
         return Err("The download isn't what was announced, so it wasn't used.".into());
     }
     file.sync_all().map_err(|error| format!("It can't be saved here: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    fn updates() -> Arc<Updates> {
+        Arc::new(Updates { data: PathBuf::new(), found: Default::default(), asked: Default::default(), asking: Default::default() })
+    }
+
+    #[test]
+    fn asking_ends_the_wait_once() {
+        let updates = updates();
+        let (asker, start) = (updates.clone(), Instant::now());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            asker.look_now();
+        });
+        updates.wait(Duration::from_secs(20));
+        assert!(start.elapsed() < Duration::from_secs(10));
+
+        // Asked while it wasn't waiting.
+        updates.look_now();
+        updates.wait(Duration::from_secs(20));
+        assert!(start.elapsed() < Duration::from_secs(10));
+
+        let start = Instant::now();
+        updates.wait(Duration::from_millis(80));
+        assert!(start.elapsed() >= Duration::from_millis(80));
+    }
 }

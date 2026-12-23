@@ -86,6 +86,7 @@ impl WindowProcess {
     }
 
     pub fn open(&self) {
+        self.updates.look_now();
         let mut slot = self.child.lock().unwrap();
         if let Some(child) = slot.as_mut()
             && matches!(child.try_wait(), Ok(None))
