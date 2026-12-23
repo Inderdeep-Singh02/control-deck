@@ -49,6 +49,8 @@ pub fn set_up(context: &egui::Context) {
     add(false, "system", FontFamily::Proportional);
     context.set_fonts(fonts);
 
+    // Always dark, title bar included. Otherwise a laptop in light mode mixes its own colours in.
+    context.set_theme(egui::Theme::Dark);
     let mut look = egui::Visuals::dark();
     look.panel_fill = BACK;
     look.override_text_color = Some(TEXT);
@@ -673,4 +675,25 @@ pub fn run(title: &str, icon: &[u8]) {
         }))
     };
     let _ = eframe::run_native(title, options, Box::new(start));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_looks_the_same_in_light_and_dark_mode() {
+        for system in [egui::Theme::Dark, egui::Theme::Light] {
+            let context = egui::Context::default();
+            set_up(&context);
+            for _ in 0..2 {
+                let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
+                context.run_ui(input, |_| ()).drop_without_applying_deltas();
+            }
+            let style = context.global_style();
+            assert_eq!(style.visuals.panel_fill, BACK, "{system:?}");
+            assert_eq!(style.visuals.override_text_color, Some(TEXT), "{system:?}");
+            assert_eq!(style.spacing.interact_size.y, 32.0, "{system:?}");
+        }
+    }
 }
