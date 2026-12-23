@@ -14,7 +14,7 @@ mic or lock the screen.
 
 **[Download for Windows or Mac](https://github.com/Inderdeep-Singh02/control-deck/releases/latest)**
 
-The Mac version is written but has not run on a real Mac yet. Read [On a Mac](#on-a-mac) first.
+The Mac version is new and has not been used on a MacBook yet. Read [On a Mac](#on-a-mac) first.
 
 ## What's on it
 
@@ -124,7 +124,8 @@ Names only have to match the beginning (for outputs, any part) of what Windows s
 
 ## On a Mac
 
-The same app, made for macOS 12 and later. **It has not run on a real Mac yet**, so expect a few rough edges.
+The same app, made for macOS 12 and later. **It is new:** it opens and passes its tests on a
+Mac, but has not been used on a MacBook with a phone yet, so expect a few rough edges.
 
 1. Open `Control-Deck.zip`, move **Control Deck** to Applications and open it. macOS stops it once, because it doesn't
    come from a registered developer. Go to **System Settings > Privacy & Security**, scroll down and click **Open
