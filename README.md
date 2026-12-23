@@ -1,22 +1,40 @@
+<img src="assets/icon_256.png" width="88" align="right" alt="">
+
 # Control Deck
 
-Turns your phone or tablet into a control deck for this laptop: volume, brightness, media, mic, windows, apps, a sound
-page with a volume mixer, live stats, and a trackpad with typing. It needs nothing installed: it opens a web page that
-the app serves. Any iPhone, iPad or Android with a browser works, upright or sideways.
+Your phone or tablet as a control deck for your laptop. Tap a button to pause the music, bring an app forward, mute the
+mic or lock the screen.
 
-This page is about Windows. For a MacBook, read [On a Mac](#on-a-mac) too.
+![The Control Deck window on the laptop, with the Deck and Sound pages on two phones](docs/hero.webp)
 
-It works on the same Wi-Fi, the phone's hotspot or the USB cable. Nothing goes through the internet.
+- **Nothing to install on the phone.** Scan a code and the deck opens in the browser. Any iPhone, iPad or Android works.
+- **Your own buttons:** apps, shortcuts, websites, media keys and more.
+- **Private:** it works over your own Wi-Fi, your phone's hotspot or the USB cable, never through the internet.
+- **Light:** it uses next to nothing while it waits next to the clock.
 
-## Use it
+**[Download for Windows or Mac](https://github.com/Inderdeep-Singh02/control-deck/releases/latest)**
 
-Open `ControlDeck.exe`. The deck is on while the app is open, and off once you quit it.
+The Mac version is written but has not run on a real Mac yet. Read [On a Mac](#on-a-mac) first.
 
-- Closing the window leaves the deck on. Its icon stays next to the clock: click it to get the window back.
-- To turn the deck off, right-click that icon and choose **Quit**.
-- To have it always there, turn on **Start with Windows** in the window.
+## What's on it
 
-The first time, the window takes you through three things:
+![The four pages: Deck, Sound, Stats and Trackpad](docs/pages.webp)
+
+| Page | What it does |
+| --- | --- |
+| **Deck** | Volume, brightness and your buttons. The row below shows other open apps: tap one to bring it to the front. |
+| **Sound** | Switch between headphones and speakers, set each app's volume, and get ready for a call with one tap. |
+| **Stats** | Processor, memory, graphics, disk, network and the busiest apps, live. |
+| **Trackpad** | Move the mouse, scroll, drag and type from your phone. |
+
+It fits every screen, upright or sideways, from small phones to tablets.
+
+![The deck on a tablet and on a phone held sideways](docs/devices.webp)
+
+## Start
+
+Open `ControlDeck.exe`. Windows may say that it doesn't know the publisher: click **More info > Run anyway**. The window
+then takes you through three things:
 
 1. **Approve** the network you're on.
 2. **Allow phones** through Windows Firewall. Windows asks for permission once. The rule covers this program only, on
@@ -26,8 +44,21 @@ The first time, the window takes you through three things:
 To open the deck like an app, add it to your Home Screen: in Safari tap **Share > Add to Home Screen**, in Chrome on
 Android use the menu > **Add to Home screen**. Without the browser's bars there is more room for the deck, too.
 
-If you move `ControlDeck.exe` to another folder, take `deck.json` and the `data` folder with it. It will ask to allow
-phones once more.
+![Pairing a phone, changing the buttons, and an update](docs/window.webp)
+
+- The deck is on while the app is open. Closing the window leaves it on: its icon stays next to the clock.
+- To turn it off, right-click that icon and choose **Quit**.
+- To have it always there, turn on **Start with Windows**.
+- Its settings are next to the program, in `deck.json` and the `data` folder. If you move it, take those along.
+
+## Updates
+
+When a new version is out, the window says so. Click **Update** and Control Deck downloads it, replaces itself and opens
+again. Your buttons and your phone's link stay as they are.
+
+It asks GitHub for the newest version twice a day and sends nothing about you or your laptop. Every update carries a
+signature, and the app refuses one that doesn't come from the publisher. To turn this off, put `"updates": false` in
+`deck.json`.
 
 ## Networks
 
@@ -95,15 +126,12 @@ Names only have to match the beginning (for outputs, any part) of what Windows s
 
 The same app, made for macOS 12 and later. **It has not run on a real Mac yet**, so expect a few rough edges.
 
-To make it, copy this folder without `data` (that is this laptop's own key) to a Mac that has [Rust](https://rustup.rs)
-and run `./build-mac.sh`. The app is then in
-`target/mac`. With `./build-mac.sh universal` it works on every Mac, Apple and Intel. Then:
-
-1. Move **Control Deck** to Applications and open it. macOS stops it once, because it doesn't come from a registered
-   developer. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+1. Open `Control-Deck.zip`, move **Control Deck** to Applications and open it. macOS stops it once, because it doesn't
+   come from a registered developer. Go to **System Settings > Privacy & Security**, scroll down and click **Open
+   Anyway**.
 2. **Approve** the network you're on.
 3. **Let your phone press keys**: the window opens the right list in System Settings, where you turn on Control Deck.
-   After an update you may have to remove it from that list and add it again.
+   After an update, remove it from that list and turn it on again if your phone's buttons stop working.
 4. **Scan the code** with your phone's camera.
 
 Its icon is in the menu bar at the top. Click it to open the window or to quit.
@@ -125,7 +153,7 @@ Spotify, and the menu bar icon.
 
 ## The look
 
-The background is this laptop's own wallpaper, darkened so text stays readable. It changes when you change your wallpaper
+The background is your laptop's own wallpaper, darkened so text stays readable. It changes when you change your wallpaper
 and reopen the deck. If your phone has Reduce Transparency on, the glass becomes solid.
 
 ## Good to know
@@ -159,11 +187,25 @@ cargo build --release
 | &nbsp;&nbsp;`host.rs`, `shortcuts.rs` | Starting, quitting and the window; the shortcuts to choose from |
 | &nbsp;&nbsp;`open_apps.rs` | Which apps are open, and bringing one to the front |
 | &nbsp;&nbsp;`on_mac/private.rs`, `on_mac/layout.rs` | What Apple has no official way for; where letters are on the keyboard |
+| `src/update.rs`, `src/news.rs` | Looking for a new version and putting it in place; checking its signature |
 | `web/index.html`, `web/icons.json` | The phone's page and the icons, built into the program |
 
 `--port` and `--home <folder>` run a second copy for testing, with its own `deck.json` and `data`.
 `ControlDeck.exe --forget-phones`, run as administrator, removes the firewall rule.
 
-`.github/workflows/mac.yml` tests and makes the Mac app on GitHub's computers, for when there is no Mac around. It only
-runs when started by hand. From Windows, `cargo check --target aarch64-apple-darwin --all-targets` at least finds typing
-mistakes in the Mac parts.
+**On a Mac,** `./build-mac.sh` makes the app in `target/mac`, and `./build-mac.sh universal` makes one for both Apple and
+Intel. Without a Mac, start `.github/workflows/mac.yml` by hand under **Actions > Mac app** and GitHub's computers test and
+make it. From Windows, `cargo check --target aarch64-apple-darwin --all-targets` at least finds typing mistakes.
+
+### Publishing a version
+
+```powershell
+powershell -ExecutionPolicy Bypass -File publish.ps1 0.2.0
+```
+
+This tests the app, marks the version in git and sends it to GitHub, which builds both apps and puts them on the download
+page. The script then signs them and announces the version in `update.txt`, which is what every Control Deck reads.
+
+- The repository has to be public: from a private one, nobody can download the update.
+- The signing key is in `.control-deck\signing-key.txt` in the publisher's user folder, never in this project. Keep a copy.
+  Without it, installed copies accept no more updates.
