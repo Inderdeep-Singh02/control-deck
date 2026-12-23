@@ -15,7 +15,7 @@ use crate::host;
 use crate::journal::log;
 use crate::news::{Download, KEY, News, hex};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const NEWS: &str = "https://raw.githubusercontent.com/Inderdeep-Singh02/control-deck/main/update.txt";
 /// Where people can download it by hand.
 pub const PAGE: &str = "https://github.com/Inderdeep-Singh02/control-deck/releases";

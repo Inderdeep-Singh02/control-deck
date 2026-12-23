@@ -89,7 +89,7 @@ fn run_tray(options: Options) {
     let (open_item, quit_item) = (MenuItem::new("Open Control Deck", true, None), MenuItem::new("Quit", true, None));
     let menu = Menu::new();
     let _ = menu.append_items(&[&open_item, &PredefinedMenuItem::separator(), &quit_item]);
-    let tray = host::tray_icon().with_menu(Box::new(menu)).with_tooltip(format!("{TITLE} {}", update::VERSION)).build();
+    let tray = host::tray_icon().with_menu(Box::new(menu)).with_tooltip(TITLE).build();
 
     // The first time the window is closed, say that the deck is still on and how to turn it off.
     let (told, on) = (options.home.join("data").join("told-about-tray"), deck.clone());
