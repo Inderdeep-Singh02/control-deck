@@ -1,8 +1,10 @@
-# Tests the Mac version on a real Mac and makes the app. Only runs when started by hand, under
-# Actions > Mac app > Run workflow. The app is then at the bottom of that run's page.
+# Tests the Mac version on a real Mac and makes the app. Runs for every new version, and when started by
+# hand under Actions > Mac app > Run workflow. The app is then at the bottom of that run's page.
 name: Mac app
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

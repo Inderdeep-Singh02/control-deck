@@ -9,14 +9,20 @@ path = "src/main.rs"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
+ed25519-compact = { version = "2.6.1", default-features = false, features = ["std"] }
 eframe = "0.38.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 qrcodegen = "1.8.0"
 resvg = { version = "0.51.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = { version = "0.11.3", default-features = false }
 tokio = { version = "1.55.0", features = ["rt", "net", "sync", "time", "macros"] }
 tray-icon = "0.28.0"
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
+
+[dev-dependencies]
+ed25519-compact = { version = "2.6.1", default-features = false, features = ["std", "random"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101.0", features = [

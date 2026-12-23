@@ -1,5 +1,8 @@
 /target/
 *.exe
+*.old
+*.new
 
-# this laptop's own key, networks and log
+# this laptop's own buttons, key, networks and log
+/deck.json
 /data/

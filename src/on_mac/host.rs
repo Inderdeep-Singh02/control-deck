@@ -1,10 +1,11 @@
 //! Starting, staying on and quitting, the menu bar, and bringing our window forward.
 
 use std::cell::RefCell;
+use std::ffi::OsStr;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Error, Read, Result};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -120,7 +121,7 @@ pub struct OnlyOne {
 pub fn only_one(port: u16) -> Option<OnlyOne> {
     // This folder belongs to this person alone.
     let door = std::env::temp_dir().join(format!("control-deck-{port}"));
-    let start = || -> std::io::Result<Option<OnlyOne>> {
+    let start = || -> Result<Option<OnlyOne>> {
         std::fs::create_dir_all(home())?;
         let lock = File::create(home().join(format!("running-{port}")))?;
         if lock.try_lock().is_err() {
@@ -210,6 +211,67 @@ pub fn teller(_tray: &TrayIcon) -> impl Fn(&str, &str) -> bool + Send + Sync + '
     notice
 }
 
+// ------------------------------------------------------------------- a new version
+
+/// This system's file on the download page.
+pub const DOWNLOAD: &str = "Control-Deck.zip";
+
+pub fn download_spot() -> PathBuf {
+    home().join("update.zip")
+}
+
+fn run(program: &str, arguments: &[&OsStr]) -> Result<()> {
+    let done = Command::new(program).args(arguments).status()?;
+    if done.success() { Ok(()) } else { Err(Error::other(format!("{program} said no"))) }
+}
+
+/// Puts a downloaded copy in the place of this one and starts it. If that fails, this one stays.
+pub fn change_to(new: &Path, arguments: &[String]) -> Result<()> {
+    let program = std::env::current_exe()?;
+    let app = program.ancestors().nth(3).filter(|app| app.extension().is_some_and(|kind| kind == "app"));
+    // macOS runs a downloaded app from a made-up place until the person moves it somewhere.
+    let app = app.filter(|app| !app.to_string_lossy().contains("/AppTranslocation/"));
+    let app = app.ok_or_else(|| Error::other("Move Control Deck to your Applications folder first."))?;
+    // Next to the app, so that putting it in place is only a change of name.
+    let folder = app.with_file_name(".Control Deck update");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir(&folder)?;
+    let done = swap(app, new, &folder, arguments);
+    let _ = std::fs::remove_dir_all(&folder); // by now with the old copy in it
+    done
+}
+
+fn swap(app: &Path, zip: &Path, folder: &Path, arguments: &[String]) -> Result<()> {
+    run("/usr/bin/ditto", &["-x".as_ref(), "-k".as_ref(), zip.as_ref(), folder.as_ref()])?;
+    let (new, old) = (folder.join("Control Deck.app"), folder.join("old.app"));
+    run("/usr/bin/codesign", &["--verify".as_ref(), "--strict".as_ref(), new.as_ref()])?;
+    std::fs::rename(app, &old)?;
+    let start = || {
+        let mut all: Vec<&OsStr> = vec!["-n".as_ref(), app.as_ref(), "--args".as_ref()];
+        all.extend(arguments.iter().map(OsStr::new));
+        run("/usr/bin/open", &all)
+    };
+    let done = std::fs::rename(&new, app).and_then(|()| start());
+    if done.is_err() {
+        let _ = std::fs::rename(app, &new);
+        std::fs::rename(&old, app)?;
+    }
+    done
+}
+
+/// Waits until the version before this one has quit.
+pub fn wait_for_end(process: u32) {
+    for _ in 0..150 {
+        if unsafe { libc::kill(process as libc::pid_t, 0) } != 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The old copy is already gone.
+pub fn clean_up() {}
+
 // ------------------------------------------------------------------ the window
 
 pub fn bring_to_front(process: u32) {
@@ -263,7 +325,7 @@ pub fn ask_for_access() {
 
 // ------------------------------------------------------------------ odds and ends
 
-pub fn fill_random(bytes: &mut [u8]) -> std::io::Result<()> {
+pub fn fill_random(bytes: &mut [u8]) -> Result<()> {
     unsafe { libc::arc4random_buf(bytes.as_mut_ptr().cast(), bytes.len()) };
     Ok(())
 }

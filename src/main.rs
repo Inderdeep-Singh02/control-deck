@@ -9,9 +9,11 @@ mod fault;
 mod journal;
 mod link;
 mod networks;
+mod news;
 mod picker;
 mod server;
 mod symbols;
+mod update;
 mod wallpaper;
 mod window;
 mod worker;
@@ -53,6 +55,9 @@ fn main() {
         std::process::exit(code);
     }
     let home = after("--home").map(PathBuf::from).unwrap_or_else(host::home);
+    if let Some(before) = after("--after").and_then(|process| process.parse().ok()) {
+        host::wait_for_end(before);
+    }
     run_tray(Options { port, home, hidden: has("--tray") });
 }
 
@@ -74,6 +79,8 @@ fn run_tray(options: Options) {
     let serving = deck.clone();
     std::thread::spawn(move || runtime.block_on(serving.serve()));
 
+    host::clean_up();
+
     // If it starts by itself, keep that working after the app was moved to another folder.
     if autostart::is_on() {
         let _ = autostart::set(true);
@@ -82,12 +89,21 @@ fn run_tray(options: Options) {
     let (open_item, quit_item) = (MenuItem::new("Open Control Deck", true, None), MenuItem::new("Quit", true, None));
     let menu = Menu::new();
     let _ = menu.append_items(&[&open_item, &PredefinedMenuItem::separator(), &quit_item]);
-    let tray = host::tray_icon().with_menu(Box::new(menu)).with_tooltip(TITLE).build();
+    let tray = host::tray_icon().with_menu(Box::new(menu)).with_tooltip(format!("{TITLE} {}", update::VERSION)).build();
 
     // The first time the window is closed, say that the deck is still on and how to turn it off.
     let (told, on) = (options.home.join("data").join("told-about-tray"), deck.clone());
-    let tell = tray.as_ref().ok().map(host::teller);
-    let window = link::WindowProcess::new(deck.clone(), move || {
+    let tell = tray.as_ref().ok().map(host::teller).map(Arc::new);
+    let updates = {
+        let (deck, tell) = (deck.clone(), tell.clone());
+        let tell = move |news: &str| {
+            if let Some(tell) = &tell {
+                tell(news, "Open Control Deck to update.");
+            }
+        };
+        update::Updates::watch(&options.home, move || deck.wants_updates(), tell)
+    };
+    let window = link::WindowProcess::new(deck.clone(), updates, move || {
         if let Some(tell) = &tell
             && on.is_usable()
             && !told.exists()

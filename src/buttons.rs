@@ -37,6 +37,8 @@ pub struct Deck {
     pub call_output: String,
     pub hide_outputs: Vec<String>,
     pub hide_apps: Vec<String>,
+    /// Whether to look for new versions.
+    pub updates: bool,
 }
 
 impl Default for Deck {
@@ -48,6 +50,7 @@ impl Default for Deck {
             call_output: "Headphones".into(),
             hide_outputs: Vec::new(),
             hide_apps: Vec::new(),
+            updates: true,
         }
     }
 }
@@ -145,6 +148,9 @@ fn parse(text: &str) -> Result<Deck, String> {
     let mut hasher = DefaultHasher::new();
     file["buttons"].to_string().hash(&mut hasher);
     deck.version = format!("{:016x}", hasher.finish());
+    if let Some(updates) = file.get("updates") {
+        deck.updates = updates.as_bool().ok_or("\"updates\" in deck.json can be true or false")?;
+    }
     if let Some(sound) = file.get("sound") {
         let wrong = "\"sound\" in deck.json: call_output is a name, hide_outputs and hide_apps are lists of names";
         let sound = sound.as_object().ok_or(wrong)?;
@@ -210,6 +216,9 @@ mod tests {
         assert!(error("{\"buttons\": [\n{\"label\": \"A\"\n\"do\": \"play\"}]}").contains("typo on line 3"));
         assert_eq!(error("{}"), "deck.json needs a \"buttons\" list");
         assert_eq!(error("[]"), "deck.json needs a \"buttons\" list");
+        assert_eq!(error(r#"{"buttons": [], "updates": "no"}"#), "\"updates\" in deck.json can be true or false");
+        assert!(parse(r#"{"buttons": []}"#).unwrap().updates);
+        assert!(!parse(r#"{"buttons": [], "updates": false}"#).unwrap().updates);
         let one_of = "Button 1 (\"A\") in deck.json needs exactly one of: do, keys, app, open, text";
         assert_eq!(error(r#"{"buttons": [{"label": "A"}]}"#), one_of);
         assert_eq!(error(r#"{"buttons": [{"label": "A", "do": "play", "keys": "a"}]}"#), one_of);

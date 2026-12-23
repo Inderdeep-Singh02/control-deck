@@ -1,0 +1,46 @@
+# Builds the Windows and the Mac app for a new version and puts them on the download page.
+# Started by publish.ps1, which afterwards signs what this made.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      # publish.ps1 already ran the tests. Here there is no sound, no Wi-Fi and no screen to test with.
+      - name: Make the app
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: target/release/ControlDeck.exe
+          if-no-files-found: error
+
+  mac:
+    uses: ./.github/workflows/mac.yml
+
+  release:
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: made
+      - name: Put them on the download page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          find made -type f
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Control Deck ${GITHUB_REF_NAME#v}" --generate-notes \
+            made/windows/ControlDeck.exe "made/Control Deck for Mac/Control-Deck.zip"

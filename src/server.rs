@@ -457,6 +457,14 @@ impl Deck {
         now.problem.is_none() && !now.blocked && now.networks.iter().any(|network| network.connected && network.approved)
     }
 
+    pub fn is_in_call(&self) -> bool {
+        self.now().call.is_some()
+    }
+
+    pub fn wants_updates(&self) -> bool {
+        self.now().deck.updates
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let now = self.now();
         let here: HashMap<&String, &String> = now.networks.iter().map(|network| (&network.id, &network.name)).collect();
@@ -476,8 +484,9 @@ impl Deck {
             blocked: now.blocked,
             problem: now.problem.clone(),
             deck_problem: now.deck_problem.clone(),
-            starts_by_itself: false, // these three are filled in by link.rs
+            starts_by_itself: false, // these four are filled in by link.rs
             needs_access: false,
+            update: None,
             called: 0,
             buttons: now.deck.written.clone(),
             earlier_buttons: now.earlier_buttons.clone(),

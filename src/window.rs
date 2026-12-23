@@ -13,6 +13,7 @@ use qrcodegen::{QrCode, QrCodeEcc};
 
 use crate::link::{NetworkRow, Snapshot, Wish, write_line};
 use crate::picker::Picker;
+use crate::update::{PAGE, Update};
 use crate::{firewall, host, symbols};
 
 const BACK: Color32 = Color32::from_rgb(14, 16, 19);
@@ -25,6 +26,9 @@ pub const MUTED: Color32 = Color32::from_rgb(152, 158, 168);
 const BLUE: Color32 = Color32::from_rgb(30, 108, 196);
 pub const BLUE_HOVER: Color32 = Color32::from_rgb(43, 124, 214);
 pub const AMBER: Color32 = Color32::from_rgb(232, 176, 70);
+
+/// How much height the title, the button and the gaps around the code take.
+const AROUND_CODE: f32 = 122.0;
 
 pub fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
@@ -361,7 +365,11 @@ impl Window {
 
         ui.add_space(((room - self.stage_height) / 2.0).max(0.0));
         let top = ui.cursor().top();
-        let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), lerp(118.0..=84.0, open)), Sense::hover());
+        // With a long list below, the code needs the space more than the squares do.
+        let spare = (room - AROUND_CODE - 140.0).min(84.0);
+        let small = if spare < 40.0 { 0.0 } else { spare };
+        let height = lerp(118.0..=small, open);
+        let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let moving = self.pair.step(mood, time, passed, self.lively);
         self.pair.paint(ui.painter(), space, mood, time, awake);
         ui.add_space(lerp(22.0..=12.0, open));
@@ -375,7 +383,7 @@ impl Window {
         ui.scope(|ui| {
             ui.multiply_opacity(shown);
             ui.add(egui::Label::new(RichText::new(&self.title.0).size(19.0).family(semibold())).wrap());
-            self.details(ui, now, moment, room, open);
+            self.details(ui, now, moment, room - small, open);
         });
         self.stage_height = ui.cursor().top() - ui.spacing().item_spacing.y - top;
 
@@ -394,7 +402,7 @@ impl Window {
             }
             ui.add_space(4.0 * open);
             if let Some((_, code)) = &self.code {
-                paint_code(ui, code, (room - 200.0).clamp(140.0, 200.0), open);
+                paint_code(ui, code, (room - AROUND_CODE).clamp(110.0, 200.0), open);
             }
         }
         match moment {
@@ -495,12 +503,44 @@ impl Window {
         ui.separator();
     }
 
+    fn update(&self, ui: &mut Ui, update: &Update) {
+        let (colour, text) = match update {
+            Update::Ready(version) => (BLUE_HOVER, format!("Version {version} is out")),
+            Update::Coming(_) => (BLUE_HOVER, "Updating".into()),
+            Update::Failed(_) => (AMBER, "Couldn't update".into()),
+        };
+        let name = |ui: &mut Ui| {
+            let name = ui.label(text);
+            if let Update::Failed(why) = update {
+                name.on_hover_text(why);
+            }
+        };
+        row(ui, "download", colour, name, |ui| match update {
+            Update::Ready(_) => {
+                if text_button(ui, "Update", BLUE_HOVER, "Update Control Deck".into()).clicked() {
+                    wish(Wish::Update);
+                }
+            }
+            Update::Coming(percent) => quiet(ui, format!("{percent}%"), MUTED),
+            Update::Failed(_) => {
+                let button = text_button(ui, "Download", BLUE_HOVER, "Download it by hand".into());
+                if button.on_hover_text("Opens the download page").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(PAGE));
+                }
+            }
+        });
+        ui.separator();
+    }
+
     fn list(&mut self, ui: &mut Ui, now: &Snapshot, moment: &Moment) {
         let frame = Frame::new().fill(CARD).stroke(Stroke::new(1.0, EDGE)).corner_radius(14);
         frame.inner_margin(Margin::symmetric(16, 4)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::new(1.0, EDGE);
+            if let Some(update) = &now.update {
+                self.update(ui, update);
+            }
             // The network being asked about is already on the stage.
             let asked = |network: &NetworkRow| matches!(moment, Moment::NewNetwork(new) if new == network);
             let (here, away): (Vec<_>, Vec<_>) =
@@ -594,7 +634,7 @@ pub fn run(title: &str, icon: &[u8]) {
     let viewport = egui::ViewportBuilder::default()
         .with_title(title)
         .with_inner_size([380.0, 560.0])
-        .with_min_inner_size([340.0, 480.0])
+        .with_min_inner_size([340.0, 540.0])
         .with_maximize_button(false)
         .with_icon(eframe::icon_data::from_png_bytes(icon).expect("bad embedded icon"));
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };

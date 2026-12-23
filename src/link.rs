@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::journal::log;
 use crate::server::Deck;
+use crate::update::{Update, Updates};
 use crate::{autostart, host};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -41,6 +42,7 @@ pub struct Snapshot {
     pub buttons: Vec<Value>,
     /// What they were before the person picked a ready-made layout.
     pub earlier_buttons: Vec<Value>,
+    pub update: Option<Update>,
     /// How often the person asked for the window while it was open.
     pub called: u32,
 }
@@ -52,6 +54,7 @@ pub enum Wish {
     Remove(String),
     LookAgain,
     StartByItself(bool),
+    Update,
     /// Have the laptop ask whether we may press keys.
     AskForAccess,
     Buttons(Vec<Value>),
@@ -70,6 +73,7 @@ pub fn write_line<T: Serialize>(to: &mut impl Write, message: &T) -> std::io::Re
 #[derive(Clone)]
 pub struct WindowProcess {
     deck: Arc<Deck>,
+    updates: Arc<Updates>,
     child: Arc<Mutex<Option<Child>>>,
     /// Called when the person closes the window.
     closed: Arc<dyn Fn() + Send + Sync>,
@@ -77,8 +81,8 @@ pub struct WindowProcess {
 }
 
 impl WindowProcess {
-    pub fn new(deck: Arc<Deck>, closed: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { deck, child: Default::default(), closed: Arc::new(closed), called: Default::default() }
+    pub fn new(deck: Arc<Deck>, updates: Arc<Updates>, closed: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { deck, updates, child: Default::default(), closed: Arc::new(closed), called: Default::default() }
     }
 
     pub fn open(&self) {
@@ -104,7 +108,7 @@ impl WindowProcess {
         *slot = Some(child);
         drop(slot);
 
-        let (deck, called) = (self.deck.clone(), self.called.clone());
+        let (deck, updates, called) = (self.deck.clone(), self.updates.clone(), self.called.clone());
         std::thread::spawn(move || {
             let mut last = None;
             let mut quiet = 0;
@@ -112,6 +116,8 @@ impl WindowProcess {
                 let now = Snapshot {
                     starts_by_itself: autostart::is_on(),
                     needs_access: !host::may_press_keys(),
+                    // Restarting would forget what to put back after a call.
+                    update: updates.state().filter(|_| !deck.is_in_call()),
                     called: called.load(Ordering::Relaxed),
                     ..deck.snapshot()
                 };
@@ -151,6 +157,7 @@ impl WindowProcess {
             Wish::LookAgain => self.deck.look_again(),
             Wish::Buttons(buttons) => self.deck.change_buttons(&buttons, false),
             Wish::Layout(buttons) => self.deck.change_buttons(&buttons, true),
+            Wish::Update => self.updates.install(),
             Wish::AskForAccess => host::ask_for_access(),
             Wish::StartByItself(on) => {
                 if let Err(error) = autostart::set(on) {

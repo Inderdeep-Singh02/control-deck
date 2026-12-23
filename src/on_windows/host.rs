@@ -1,13 +1,14 @@
 //! Starting, staying on and quitting, and what Windows has to say about our window.
 
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use eframe::egui::FontData;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::*;
@@ -135,6 +136,58 @@ pub fn teller(tray: &TrayIcon) -> impl Fn(&str, &str) -> bool + Send + Sync + 's
             unsafe { Shell_NotifyIconW(NIM_MODIFY, &note) }.as_bool()
         })
     }
+}
+
+// ------------------------------------------------------------------- a new version
+
+/// This system's file on the download page.
+pub const DOWNLOAD: &str = "ControlDeck.exe";
+
+/// Next to the program, so that putting it in place is only a change of name.
+pub fn download_spot() -> PathBuf {
+    std::env::current_exe().unwrap_or_default().with_extension("new")
+}
+
+/// Puts a downloaded copy in the place of this one and starts it. If that fails, this one stays.
+pub fn change_to(new: &Path, arguments: &[String]) -> std::io::Result<()> {
+    let program = std::env::current_exe()?;
+    let old = program.with_extension("old");
+    let _ = std::fs::remove_file(&old);
+    // Windows doesn't let anyone overwrite a program that is running, but it can be renamed.
+    std::fs::rename(&program, &old)?;
+    let started = std::fs::rename(new, &program).and_then(|()| Command::new(&program).args(arguments).spawn());
+    match started {
+        Ok(child) => {
+            allow_in_front(child.id());
+            Ok(())
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&program);
+            std::fs::rename(&old, &program)?;
+            Err(error)
+        }
+    }
+}
+
+/// Waits until the version before this one has quit.
+pub fn wait_for_end(process: u32) {
+    if let Ok(process) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process) } {
+        unsafe { WaitForSingleObject(process, 15_000) };
+        let _ = unsafe { CloseHandle(process) };
+    }
+}
+
+/// Removes the version before this one. Its window may need a moment to close.
+pub fn clean_up() {
+    let old = std::env::current_exe().unwrap_or_default().with_extension("old");
+    std::thread::spawn(move || {
+        for _ in 0..20 {
+            if !old.exists() || std::fs::remove_file(&old).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
 }
 
 // ------------------------------------------------------------------ the window
