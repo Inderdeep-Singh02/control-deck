@@ -3,7 +3,6 @@
 //! window) and stdout (window to tray).
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,7 +12,7 @@ use serde_json::Value;
 
 use crate::journal::log;
 use crate::server::Deck;
-use crate::autostart;
+use crate::{autostart, host};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct NetworkRow {
@@ -34,7 +33,9 @@ pub struct Snapshot {
     pub blocked: bool,
     pub problem: Option<String>,
     pub deck_problem: Option<String>,
-    pub start_with_windows: bool,
+    pub starts_by_itself: bool,
+    /// The laptop hasn't let us press keys and move the mouse yet. Only Macs ask for that.
+    pub needs_access: bool,
     /// As written in deck.json.
     pub buttons: Vec<Value>,
     /// What they were before the person picked a ready-made layout.
@@ -47,7 +48,9 @@ pub enum Wish {
     Approve(String),
     Remove(String),
     LookAgain,
-    StartWithWindows(bool),
+    StartByItself(bool),
+    /// Have the laptop ask whether we may press keys.
+    AskForAccess,
     Buttons(Vec<Value>),
     /// The same, but keeps the present ones to go back to.
     Layout(Vec<Value>),
@@ -79,24 +82,19 @@ impl WindowProcess {
         if let Some(child) = slot.as_mut()
             && matches!(child.try_wait(), Ok(None))
         {
-            crate::bring_to_front(child.id());
+            host::bring_to_front(child.id());
             return;
         }
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let started = std::env::current_exe().and_then(|program| {
-            Command::new(program)
-                .arg("--window")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
+            let mut command = Command::new(program);
+            command.arg("--window").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            host::without_console(&mut command).spawn()
         });
         let mut child = match started {
             Ok(child) => child,
             Err(error) => return log(format!("could not open the window: {error}")),
         };
-        crate::allow_in_front(child.id());
+        host::allow_in_front(child.id());
         let (mut to, from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
         *slot = Some(child);
         drop(slot);
@@ -106,7 +104,11 @@ impl WindowProcess {
             let mut last = None;
             let mut quiet = 0;
             loop {
-                let now = Snapshot { start_with_windows: autostart::is_on(), ..deck.snapshot() };
+                let now = Snapshot {
+                    starts_by_itself: autostart::is_on(),
+                    needs_access: !host::may_press_keys(),
+                    ..deck.snapshot()
+                };
                 quiet += 1;
                 // Also sent now and then without news: a failed write is how we learn it closed.
                 if last.as_ref() != Some(&now) || quiet >= 8 {
@@ -143,9 +145,10 @@ impl WindowProcess {
             Wish::LookAgain => self.deck.look_again(),
             Wish::Buttons(buttons) => self.deck.change_buttons(&buttons, false),
             Wish::Layout(buttons) => self.deck.change_buttons(&buttons, true),
-            Wish::StartWithWindows(on) => {
+            Wish::AskForAccess => host::ask_for_access(),
+            Wish::StartByItself(on) => {
                 if let Err(error) = autostart::set(on) {
-                    log(format!("could not change Start with Windows: {}", error.message()));
+                    log(format!("could not change whether it starts by itself: {error}"));
                 }
             }
         }

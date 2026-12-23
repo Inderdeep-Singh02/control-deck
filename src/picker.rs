@@ -60,13 +60,13 @@ impl Shelf {
         std::thread::spawn(move || {
             pc::prepare_thread();
             for ask in asked {
-                let found = match ask {
+                let found = pc::tidily(|| match ask {
                     Ask::Apps => Answer::Apps(pc::installed_apps()),
                     Ask::Picture(app, side) => {
                         let picture = picture(&app, side);
                         Answer::Picture(app, picture)
                     }
-                };
+                });
                 if answer.send(found).is_err() {
                     return;
                 }

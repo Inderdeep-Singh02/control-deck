@@ -3,6 +3,8 @@
 use image::codecs::jpeg::JpegEncoder;
 use image::{ImageReader, RgbImage, imageops::FilterType};
 
+use crate::pc;
+
 const HEIGHT: u32 = 1100;
 /// Dark enough that white text on glass is always readable.
 const BRIGHTEST: u32 = 88;
@@ -18,10 +20,7 @@ fn open(path: &str) -> Option<RgbImage> {
 
 /// As a JPEG.
 pub fn dimmed(path: &str) -> Option<Vec<u8>> {
-    // Windows keeps a JPEG copy of whatever it shows, which covers formats we can't read ourselves.
-    let mut image = open(path).or_else(|| {
-        open(&format!("{}\\Microsoft\\Windows\\Themes\\TranscodedWallpaper", std::env::var("APPDATA").ok()?))
-    })?;
+    let mut image = open(path).or_else(|| open(&pc::readable_wallpaper(path)?))?;
     dim(&mut image);
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 86).encode_image(&image).ok()?;

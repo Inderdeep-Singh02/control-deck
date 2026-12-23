@@ -1,26 +1,26 @@
-//! A thread that does one job after another. Windows' sound, screen and shell interfaces must each be
-//! used from the thread they were opened on.
+//! A thread that does one job after another. On Windows, sound, screen and shell interfaces must each
+//! be used from the thread they were opened on.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 
 use tokio::sync::oneshot;
-use windows::Win32::System::Com::{COINIT, CoInitializeEx};
 
-use crate::pc::{Done, Fault};
+use crate::fault::{Done, Fault};
+use crate::pc;
 
 type Job = Box<dyn FnOnce() + Send>;
 
 pub struct Worker(mpsc::Sender<Job>);
 
 impl Worker {
-    pub fn start(name: &str, apartment: COINIT) -> Self {
+    pub fn start(name: &str, prepare: fn()) -> Self {
         let (sender, jobs) = mpsc::channel::<Job>();
         let work = move || {
-            let _ = unsafe { CoInitializeEx(None, apartment) };
+            prepare();
             for job in jobs {
                 // A job that crashes has already been logged; the next ones still count.
-                let _ = catch_unwind(AssertUnwindSafe(job));
+                let _ = catch_unwind(AssertUnwindSafe(|| pc::tidily(job)));
             }
         };
         std::thread::Builder::new().name(name.into()).spawn(work).expect("could not start a thread");

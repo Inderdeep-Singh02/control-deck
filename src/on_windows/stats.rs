@@ -17,8 +17,9 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 use windows::Win32::System::Threading::GetSystemTimes;
 use windows::core::{HSTRING, PCWSTR};
 
-use crate::pc::{Done, Fault, NtQuerySystemInformation, from_wide, processors};
-use crate::sound;
+use super::pc::{NtQuerySystemInformation, from_wide, processors};
+use super::sound;
+use crate::fault::{Done, Fault};
 
 /// Apps by processor, and as many by memory.
 const SHOWN: usize = 10;

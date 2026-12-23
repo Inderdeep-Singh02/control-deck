@@ -15,8 +15,8 @@ use windows::Media::Control::{
 };
 use windows::core::{Interface, RuntimeType};
 
-use crate::pc::{self, Done, Fault, say};
-use crate::youtube;
+use super::{pc, youtube};
+use crate::fault::{Done, Fault, say};
 
 const BROWSERS: [&str; 5] = ["chrome", "edge", "brave", "opera", "vivaldi"];
 

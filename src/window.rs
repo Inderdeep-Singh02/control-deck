@@ -6,16 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin,
+    self, Align, Color32, CornerRadius, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin,
     Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, lerp, pos2, remap_clamp, vec2,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
-use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
-use windows::core::BOOL;
 
 use crate::link::{NetworkRow, Snapshot, Wish, write_line};
 use crate::picker::Picker;
-use crate::{firewall, symbols};
+use crate::{firewall, host, symbols};
 
 const BACK: Color32 = Color32::from_rgb(14, 16, 19);
 pub const CARD: Color32 = Color32::from_rgb(23, 26, 31);
@@ -33,18 +31,18 @@ pub fn semibold() -> FontFamily {
 }
 
 pub fn set_up(context: &egui::Context) {
-    // Windows' own typeface, with egui's fonts behind it for anything it lacks.
+    // The laptop's own typeface, with egui's fonts behind it for anything it lacks.
     let mut fonts = FontDefinitions::default();
-    let mut add = |file: &str, name: &str, family: FontFamily| {
+    let mut add = |is_semibold: bool, name: &str, family: FontFamily| {
         let mut list = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-        if let Ok(font) = std::fs::read(format!("C:\\Windows\\Fonts\\{file}")) {
-            fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(font)));
+        if let Some(font) = host::typeface(is_semibold) {
+            fonts.font_data.insert(name.into(), Arc::new(font));
             list.insert(0, name.into());
         }
         fonts.families.insert(family, list);
     };
-    add("seguisb.ttf", "segoe semibold", semibold());
-    add("segoeui.ttf", "segoe", FontFamily::Proportional);
+    add(true, "system semibold", semibold());
+    add(false, "system", FontFamily::Proportional);
     context.set_fonts(fonts);
 
     let mut look = egui::Visuals::dark();
@@ -271,15 +269,6 @@ impl Pair {
     }
 }
 
-/// Whether Windows' "Animation effects" setting is on.
-fn animations_on() -> bool {
-    let mut on = BOOL(1);
-    let _ = unsafe {
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default())
-    };
-    on.as_bool()
-}
-
 struct Window {
     now: Arc<Mutex<Snapshot>>,
     code: Option<(String, QrCode)>,
@@ -299,6 +288,8 @@ struct Window {
     stage_height: f32,
     list_height: f32,
     lively: bool,
+    /// They would rather not let us press keys yet.
+    later: bool,
     /// When something last happened, so the animation can rest if nobody is looking.
     stirred: f64,
 }
@@ -313,20 +304,22 @@ enum Moment {
     NoNetwork,
     NewNetwork(NetworkRow),
     Firewall,
+    Access,
     Scan,
     Connected(usize),
 }
 
 impl Moment {
-    fn of(now: &Snapshot) -> Self {
+    fn of(now: &Snapshot, later: bool) -> Self {
         let mut here = now.networks.iter().filter(|network| network.connected);
         if let Some(problem) = &now.problem {
             Self::Problem(problem.clone())
         } else if here.clone().any(|network| network.approved) {
-            match (now.blocked, now.phones) {
-                (true, _) => Self::Firewall,
-                (false, 0) => Self::Scan,
-                (false, many) => Self::Connected(many),
+            match now.phones {
+                _ if now.blocked => Self::Firewall,
+                _ if now.needs_access && !later => Self::Access,
+                0 => Self::Scan,
+                many => Self::Connected(many),
             }
         } else {
             here.next().map_or(Self::NoNetwork, |network| Self::NewNetwork(network.clone()))
@@ -339,6 +332,7 @@ impl Moment {
             Self::NoNetwork => "No network".into(),
             Self::NewNetwork(network) => format!("Is \"{}\" your network?", network.name),
             Self::Firewall => "Let your phone in".into(),
+            Self::Access => "Let your phone press keys".into(),
             Self::Scan => "Scan with your phone or tablet".into(),
             Self::Connected(1) => "Connected".into(),
             Self::Connected(many) => format!("{many} devices connected"),
@@ -426,6 +420,17 @@ impl Window {
                     self.ask_firewall(ui.ctx(), now.port);
                 }
             }
+            Moment::Access => {
+                ui.vertical_centered(|ui| {
+                    narrow(ui);
+                    quiet(ui, "Shortcuts, media keys and the trackpad need this. In the list that opens, turn on Control Deck.", MUTED);
+                });
+                ui.add_space(8.0);
+                if main_button(ui, "Open settings", true) {
+                    wish(Wish::AskForAccess);
+                }
+                self.later = text_button(ui, "Later", MUTED, "Later".into()).clicked();
+            }
             Moment::Scan | Moment::Connected(_) => {
                 ui.add_space(4.0);
                 if let Some(problem) = &now.deck_problem {
@@ -462,7 +467,7 @@ impl Window {
         self.asking.store(true, Ordering::SeqCst);
         let (asking, refused, context) = (self.asking.clone(), self.refused.clone(), context.clone());
         std::thread::spawn(move || {
-            refused.store(!firewall::ask(crate::find_window(std::process::id()), port), Ordering::SeqCst);
+            refused.store(!firewall::ask(port), Ordering::SeqCst);
             asking.store(false, Ordering::SeqCst);
             wish(Wish::LookAgain);
             context.request_repaint();
@@ -527,9 +532,9 @@ impl Window {
                 }
             });
             ui.separator();
-            row(ui, "power", MUTED, |ui| drop(ui.label("Start with Windows")), |ui| {
-                if switch(ui, now.start_with_windows, "Start with Windows") {
-                    wish(Wish::StartWithWindows(!now.start_with_windows));
+            row(ui, "power", MUTED, |ui| drop(ui.label(host::START_BY_ITSELF)), |ui| {
+                if switch(ui, now.starts_by_itself, host::START_BY_ITSELF) {
+                    wish(Wish::StartByItself(!now.starts_by_itself));
                 }
             });
         });
@@ -539,7 +544,7 @@ impl Window {
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let now = self.now.lock().unwrap().clone();
-        let moment = Moment::of(&now);
+        let moment = Moment::of(&now, self.later);
         // The code goes away by itself once the new device is in.
         self.add_another = self.add_another.filter(|&then| matches!(moment, Moment::Connected(many) if many <= then));
         let panel = egui::CentralPanel::default().frame(Frame::new().fill(BACK).inner_margin(Margin::same(16)));
@@ -609,7 +614,8 @@ pub fn run(title: &str, icon: &[u8]) {
             title: Default::default(),
             stage_height: 0.0,
             list_height: 0.0,
-            lively: animations_on(),
+            lively: host::animations_on(),
+            later: false,
             stirred: 0.0,
         }))
     };

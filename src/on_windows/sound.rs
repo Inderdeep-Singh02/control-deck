@@ -19,7 +19,8 @@ use windows::Win32::UI::Shell::IShellItem2;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::core::{GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
 
-use crate::pc::{self, Done, say, take_text};
+use super::pc::{self, take_text};
+use crate::fault::{Done, say};
 
 const FULL_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xA45C254E_DF1C_4EFD_8020_67D146A850E0), pid: 14 };
 const DEVICE_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: FULL_NAME.fmtid, pid: 2 };

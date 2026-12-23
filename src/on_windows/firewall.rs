@@ -3,13 +3,15 @@
 
 use std::path::PathBuf;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, VARIANT_TRUE};
+use windows::Win32::Foundation::{CloseHandle, VARIANT_TRUE};
 use windows::Win32::NetworkManagement::WindowsFirewall::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{BSTR, HSTRING, PCWSTR, Result, w};
+
+use super::host;
 
 const NAME: &str = "Control Deck app";
 /// Home and public networks. Phone hotspots count as public.
@@ -96,12 +98,12 @@ fn remove_from(rules: &INetFwRules) {
 }
 
 /// Has Windows ask the person for permission, then adds the rule. Waits for the answer.
-pub fn ask(window: Option<HWND>, port: u16) -> bool {
+pub fn ask(port: u16) -> bool {
     let (program, arguments) = (HSTRING::from(this_program().as_os_str()), HSTRING::from(format!("--allow-phones --port {port}")));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
-        hwnd: window.unwrap_or_default(),
+        hwnd: host::find_window(std::process::id()).unwrap_or_default(),
         lpVerb: w!("runas"),
         lpFile: PCWSTR(program.as_ptr()),
         lpParameters: PCWSTR(arguments.as_ptr()),

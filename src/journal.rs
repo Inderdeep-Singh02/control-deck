@@ -1,10 +1,10 @@
-//! data\log.txt. Never holds the key or anything typed.
+//! data/log.txt. Never holds the key or anything typed.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use crate::host;
 
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -19,12 +19,9 @@ pub fn open(data: &Path) {
 
 pub fn log(message: impl AsRef<str>) {
     let Some(path) = FILE.get() else { return };
-    let now = unsafe { GetLocalTime() };
+    let [year, month, day, hour, minute, second] = host::local_time();
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(
-            file,
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}  {}",
-            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, message.as_ref()
-        );
+        let message = message.as_ref();
+        let _ = writeln!(file, "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}  {message}");
     }
 }

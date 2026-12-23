@@ -1,4 +1,4 @@
-//! Windows itself: keys, mouse, volume, mic, brightness, apps and their icons.
+//! Keys, mouse, volume, mic, brightness, apps and their icons.
 //!
 //! The keyboard and mouse functions can be called from any thread. The rest uses COM, so call it
 //! from the deck's one Windows thread (see worker.rs).
@@ -29,21 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BSTR, HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use crate::controls::App;
-
-/// Why something did not happen.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Fault {
-    /// Something the person holding the phone should read.
-    Say(String),
-    /// Something for the log.
-    Other(String),
-}
-
-pub type Done<T = ()> = Result<T, Fault>;
-
-pub fn say<T>(text: impl Into<String>) -> Done<T> {
-    Err(Fault::Say(text.into()))
-}
+use crate::fault::{Done, Fault, say};
 
 impl From<windows::core::Error> for Fault {
     fn from(error: windows::core::Error) -> Self {
@@ -70,6 +56,16 @@ pub fn from_wide(text: &[u16]) -> String {
 /// Call first on any thread that uses the rest of this file.
 pub fn prepare_thread() {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+}
+
+/// The same for the thread that talks to media players.
+pub fn prepare_players_thread() {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+}
+
+/// Runs one job on such a thread, cleaning up after it. Windows needs nothing here.
+pub fn tidily<T>(job: impl FnOnce() -> T) -> T {
+    job()
 }
 
 pub fn laptop_name() -> String {
@@ -562,6 +558,11 @@ pub fn wallpaper_path() -> Option<String> {
     .ok()?;
     let path = from_wide(&path);
     std::path::Path::new(&path).is_file().then_some(path)
+}
+
+/// The JPEG copy Windows keeps of whatever it shows, for formats we can't read ourselves.
+pub fn readable_wallpaper(_: &str) -> Option<String> {
+    Some(format!("{}\\Microsoft\\Windows\\Themes\\TranscodedWallpaper", std::env::var("APPDATA").ok()?))
 }
 
 /// Number of logical processors.

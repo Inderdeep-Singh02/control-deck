@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+pub use crate::shortcuts::CONTROLS;
+
 /// An app on this laptop.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
@@ -22,13 +24,13 @@ pub struct Control {
     value: &'static str,
 }
 
-const SOUND: &str = "Music and sound";
-const LAPTOP: &str = "Laptop";
-const EDITING: &str = "Editing";
-const BROWSER: &str = "Browser";
-const SLIDES: &str = "Slides";
+pub const SOUND: &str = "Music and sound";
+pub const LAPTOP: &str = "Laptop";
+pub const EDITING: &str = "Editing";
+pub const BROWSER: &str = "Browser";
+pub const SLIDES: &str = "Slides";
 
-const fn control(
+pub const fn control(
     group: &'static str,
     id: &'static str,
     label: &'static str,
@@ -39,55 +41,18 @@ const fn control(
     Control { group, id, label, icon, kind, value }
 }
 
-pub const CONTROLS: &[Control] = &[
-    control(SOUND, "previous", "Previous", "previous", "do", "previous"),
-    control(SOUND, "play", "Play", "play", "do", "play"),
-    control(SOUND, "next", "Next", "next", "do", "next"),
-    control(SOUND, "sound", "Sound", "sound", "do", "mute"),
-    control(SOUND, "volume-down", "Quieter", "volume-down", "keys", "volumedown"),
-    control(SOUND, "volume-up", "Louder", "volume-up", "keys", "volumeup"),
-    control(SOUND, "mic", "Mic", "mic", "do", "mic"),
-    control(SOUND, "call", "Call", "call", "do", "call"),
-    control(LAPTOP, "switch", "Last app", "switch", "keys", "alt+tab"),
-    control(LAPTOP, "windows", "Windows", "windows", "keys", "win+tab"),
-    control(LAPTOP, "desktop", "Desktop", "desktop", "keys", "win+d"),
-    control(LAPTOP, "snap-left", "Snap left", "snap-left", "keys", "win+left"),
-    control(LAPTOP, "snap-right", "Snap right", "snap-right", "keys", "win+right"),
-    control(LAPTOP, "screenshot", "Screenshot", "screenshot", "keys", "win+printscreen"),
-    control(LAPTOP, "snip", "Snip", "snip", "keys", "win+shift+s"),
-    control(LAPTOP, "full-screen", "Full screen", "expand", "keys", "f11"),
-    control(LAPTOP, "close", "Close window", "close", "keys", "alt+f4"),
-    control(LAPTOP, "tasks", "Task Manager", "pulse", "keys", "ctrl+shift+esc"),
-    control(LAPTOP, "lock", "Lock", "lock", "do", "lock"),
-    control(EDITING, "copy", "Copy", "copy", "keys", "ctrl+c"),
-    control(EDITING, "paste", "Paste", "paste", "keys", "ctrl+v"),
-    control(EDITING, "undo", "Undo", "undo", "keys", "ctrl+z"),
-    control(EDITING, "emoji", "Emoji", "smile", "keys", "win+."),
-    control(BROWSER, "back", "Back", "back", "keys", "alt+left"),
-    control(BROWSER, "forward", "Forward", "forward", "keys", "alt+right"),
-    control(BROWSER, "refresh", "Refresh", "refresh", "keys", "f5"),
-    control(BROWSER, "new-tab", "New tab", "plus", "keys", "ctrl+t"),
-    control(BROWSER, "close-tab", "Close tab", "close", "keys", "ctrl+w"),
-    control(BROWSER, "reopen-tab", "Reopen tab", "undo", "keys", "ctrl+shift+t"),
-    control(BROWSER, "next-tab", "Next tab", "next-tab", "keys", "ctrl+tab"),
-    control(SLIDES, "slide-back", "Slide back", "back", "keys", "pageup"),
-    control(SLIDES, "next-slide", "Next slide", "forward", "keys", "pagedown"),
-    control(SLIDES, "start-slides", "Start slides", "play", "keys", "f5"),
-    control(SLIDES, "end-slides", "End slides", "close", "keys", "esc"),
-    control(SLIDES, "black-screen", "Black screen", "hide", "keys", "b"),
-];
-
 /// Apps a new deck starts with if the laptop hasn't counted enough use yet.
 const WELL_KNOWN: &[&str] = &[
-    "Google Chrome", "Microsoft Edge", "Firefox", "File Explorer", "Spotify", "WhatsApp", "Discord", "Visual Studio Code",
-    "Word", "Excel", "PowerPoint", "Notepad", "Calculator", "Settings",
+    "Google Chrome", "Safari", "Microsoft Edge", "Firefox", "File Explorer", "Finder", "Spotify", "WhatsApp", "Messages",
+    "FaceTime", "Discord", "Visual Studio Code", "Word", "Excel", "PowerPoint", "Notepad", "Notes", "Calendar",
+    "Calculator", "Settings", "System Settings",
 ];
 const MUSIC: &[&str] =
-    &["Spotify", "Apple Music", "YouTube Music", "Amazon Music", "TIDAL", "Deezer", "SoundCloud", "iTunes", "VLC", "Media Player"];
+    &["Spotify", "Apple Music", "Music", "YouTube Music", "Amazon Music", "TIDAL", "Deezer", "SoundCloud", "iTunes", "VLC", "Media Player"];
 const CALLS: &[&str] =
-    &["WhatsApp", "Discord", "Zoom", "Microsoft Teams", "Slack", "Telegram", "Signal", "Skype", "Webex", "Google Meet"];
+    &["WhatsApp", "FaceTime", "Discord", "Zoom", "zoom.us", "Microsoft Teams", "Slack", "Telegram", "Signal", "Skype", "Webex", "Google Meet"];
 const BROWSERS: &[&str] =
-    &["Google Chrome", "Microsoft Edge", "Firefox", "Brave", "Opera", "Vivaldi", "Arc", "DuckDuckGo"];
+    &["Google Chrome", "Safari", "Microsoft Edge", "Firefox", "Brave", "Opera", "Vivaldi", "Arc", "DuckDuckGo"];
 const PRESENTERS: &[&str] = &["PowerPoint", "Keynote", "Canva", "Google Slides", "OBS Studio"];
 
 impl Control {
@@ -101,6 +66,8 @@ pub fn short_name(name: &str) -> String {
     match name {
         "Visual Studio Code" => return "VS Code".into(),
         "File Explorer" => return "Files".into(),
+        "System Settings" => return "Settings".into(),
+        "zoom.us" => return "Zoom".into(),
         _ => {}
     }
     let short = ["Google ", "Microsoft ", "Mozilla "].iter().find_map(|maker| name.strip_prefix(maker));
@@ -247,7 +214,8 @@ mod tests {
         assert_eq!(labels("Calls").last().unwrap(), "Zoom Workplace");
         assert_eq!(labels("Music")[6..], ["Spotify", "YouTube"]);
         // Every name in a layout is a control that exists.
-        assert_eq!((labels("Work").len(), labels("Browser").len(), labels("Slides").len()), (10 + 4, 8 + 1, 6));
+        let work = if cfg!(windows) { 10 } else { 8 }; // Macs have no shortcut for snapping
+        assert_eq!((labels("Work").len(), labels("Browser").len(), labels("Slides").len()), (work + 4, 8 + 1, 6));
     }
 
     #[test]

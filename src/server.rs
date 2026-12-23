@@ -30,16 +30,14 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
-use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
 
 use crate::buttons::{self, Action};
 use crate::journal::log;
 use crate::link::{NetworkRow, Snapshot};
-use crate::networks::{self, Approved, Network};
-use crate::pc::{self, Done, Fault, say};
+use crate::fault::{Done, Fault, say};
+use crate::networks::{Approved, Network};
 use crate::worker::Worker;
-use crate::{controls, firewall, media, sound, stats, wallpaper};
+use crate::{controls, firewall, here, host, media, pc, sound, stats, wallpaper};
 
 /// The page with its icons put in.
 static PAGE: LazyLock<String> = LazyLock::new(|| {
@@ -62,8 +60,8 @@ pub struct Deck {
     name: String,
     key: String,
     page_version: u32,
-    /// Windows' sound, brightness, network and app interfaces all live on this one thread.
-    windows: Worker,
+    /// Sound, brightness, networks and apps: Windows wants all of these used from one thread.
+    laptop: Worker,
     /// Media players answer in their own time, so waiting for one must not hold up the sliders.
     players: Worker,
     /// Measures while a phone has the Stats tab open, and asks the firewall, which is slow.
@@ -127,7 +125,7 @@ fn load_key(data: &Path) -> std::io::Result<String> {
     let mut key = String::new();
     while key.len() < 14 {
         let mut byte = [0u8];
-        unsafe { BCryptGenRandom(None, &mut byte, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok()?;
+        host::fill_random(&mut byte)?;
         // Only an even share of the bytes, so every letter is equally likely.
         if (byte[0] as usize) < 256 / KEY_LETTERS.len() * KEY_LETTERS.len() {
             key.push(KEY_LETTERS[byte[0] as usize % KEY_LETTERS.len()] as char);
@@ -158,9 +156,9 @@ impl Deck {
             name: pc::laptop_name(),
             key: load_key(&data)?,
             page_version: hasher.finish() as u32,
-            windows: Worker::start("windows", COINIT_APARTMENTTHREADED),
-            players: Worker::start("players", COINIT_MULTITHREADED),
-            meter: Worker::start("meter", COINIT_APARTMENTTHREADED),
+            laptop: Worker::start("laptop", pc::prepare_thread),
+            players: Worker::start("players", pc::prepare_players_thread),
+            meter: Worker::start("meter", pc::prepare_thread),
             now: Mutex::new(Now {
                 phones: HashMap::new(),
                 state: Value::Null,
@@ -229,7 +227,7 @@ impl Deck {
 
     /// A new laptop, or someone threw deck.json away: start with buttons for the apps they use.
     async fn make_buttons(&self) {
-        let apps = self.windows.run(|| Ok(pc::installed_apps())).await.unwrap_or_default();
+        let apps = self.laptop.run(|| Ok(pc::installed_apps())).await.unwrap_or_default();
         if let Some(first) = controls::layouts(&apps).into_iter().next() {
             self.change_buttons(&first.buttons, false);
         }
@@ -291,7 +289,7 @@ impl Deck {
             state["apps"] = sound::read_apps(&hide_apps).unwrap_or(json!([]));
             Ok(state)
         };
-        let mut state = self.windows.run(read).await.unwrap_or(json!({}));
+        let mut state = self.laptop.run(read).await.unwrap_or(json!({}));
         state["call"] = json!(in_call);
         state["playing"] = json!(playing);
         state["t"] = json!("state");
@@ -431,7 +429,7 @@ impl Deck {
             }
             if own_site.is_some() {
                 // Not knowing where we are counts as not approved.
-                let here = self.windows.run(networks::connected).await.unwrap_or_default();
+                let here = self.laptop.run(here::connected).await.unwrap_or_default();
                 self.follow(here).await;
             }
             let _ = timeout(Duration::from_secs(2), self.look_again.notified()).await;
@@ -465,7 +463,8 @@ impl Deck {
             blocked: now.blocked,
             problem: now.problem.clone(),
             deck_problem: now.deck_problem.clone(),
-            start_with_windows: false, // filled in by the tray
+            starts_by_itself: false, // these two are filled in by the tray
+            needs_access: false,
             buttons: now.deck.written.clone(),
             earlier_buttons: now.earlier_buttons.clone(),
         }
@@ -516,8 +515,8 @@ impl Deck {
             None => return say("The deck just changed. Try again."),
             Some(Action::Keys(keys)) => pc::press(&keys)?,
             Some(Action::Text(text)) => pc::type_text(&text)?,
-            Some(Action::App(app)) => self.windows.run(move || pc::open_app(&app)).await?,
-            Some(Action::Open(target)) => self.windows.run(move || pc::open_target(&target)).await?,
+            Some(Action::App(app)) => self.laptop.run(move || pc::open_app(&app)).await?,
+            Some(Action::Open(target)) => self.laptop.run(move || pc::open_target(&target)).await?,
             Some(Action::Do(what)) => match what.as_str() {
                 "call" => self.toggle_call().await?,
                 "mute" => self.then_refresh(pc::toggle_mute).await?,
@@ -559,7 +558,7 @@ impl Deck {
         let ending = self.now().call.take();
         if let Some(call) = ending {
             let paused = call.paused.clone();
-            self.windows.run(move || end_call(call)).await?;
+            self.laptop.run(move || end_call(call)).await?;
             self.refresh().await;
             if let Err(error) = self.players.run(move || media::resume(&paused)).await {
                 log(format!("resume: {error:?}"));
@@ -568,7 +567,7 @@ impl Deck {
             return Ok(());
         }
         let name = self.now().deck.call_output.clone();
-        let (call, mut note) = self.windows.run(move || start_call(&name)).await?;
+        let (call, mut note) = self.laptop.run(move || start_call(&name)).await?;
         self.now().call = Some(call);
         self.refresh().await;
         match self.players.run(media::pause).await {
@@ -590,7 +589,7 @@ impl Deck {
     }
 
     async fn then_refresh(&self, job: impl FnOnce() -> Done + Send + 'static) -> Done {
-        self.windows.run(job).await?;
+        self.laptop.run(job).await?;
         self.refresh().await;
         Ok(())
     }
@@ -619,7 +618,7 @@ impl Deck {
                 None if slider == "volume" => pc::set_volume(value),
                 None => pc::set_brightness(value),
             };
-            result = self.windows.run(apply).await;
+            result = self.laptop.run(apply).await;
         }
         result?;
         self.refresh().await;
@@ -638,7 +637,7 @@ impl Deck {
             Err(Fault::Say(text)) => text,
             Err(Fault::Other(error)) => {
                 log(format!("action failed: {error}"));
-                "That didn't work. See data\\log.txt on the laptop.".into()
+                "That didn't work. See log.txt on the laptop.".into()
             }
         };
         self.tell(phone, &json!({"t": "error", "text": text}));
@@ -859,7 +858,7 @@ async fn icon(deck: &Deck, id: String, draw: impl FnOnce() -> Option<Vec<u8>> + 
     let png = match kept {
         Some(Some(png)) => Some(png),
         _ => {
-            let png = deck.windows.run(move || Ok(draw())).await.unwrap_or(None).map(Bytes::from);
+            let png = deck.laptop.run(move || Ok(draw())).await.unwrap_or(None).map(Bytes::from);
             deck.now().icons.insert(id, png.clone());
             png
         }
@@ -873,8 +872,7 @@ async fn app_icon(State(deck): Shared, UrlPath((key, name)): UrlPath<(String, St
     let index: usize = name.strip_suffix(".png").and_then(|index| index.parse().ok()).ok_or_else(not_found)?;
     let action = deck.now().deck.buttons.get(index).map(|button| button.action.clone());
     let Some(Action::App(app)) = action else { return Err(not_found()) };
-    let source = format!("shell:AppsFolder\\{app}");
-    icon(&deck, source.clone(), move || pc::shell_icon(&source)).await
+    icon(&deck, format!("app {app}"), move || pc::app_icon(&app)).await
 }
 
 async fn mixer_icon(State(deck): Shared, UrlPath((key, name)): UrlPath<(String, String)>) -> Answer {

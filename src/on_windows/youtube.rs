@@ -14,7 +14,7 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, BSTR, Result};
 
-use crate::pc::from_wide;
+use super::pc::from_wide;
 
 thread_local! {
     static AUTOMATION: RefCell<Option<IUIAutomation2>> = const { RefCell::new(None) };
