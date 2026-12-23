@@ -5,7 +5,7 @@ pub mod firewall;
 pub mod here;
 pub mod host;
 pub mod media;
-mod open_apps;
+pub mod open_apps;
 pub mod pc;
 pub mod shortcuts;
 pub mod sound;

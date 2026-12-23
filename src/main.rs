@@ -26,7 +26,7 @@ mod system;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use system::{autostart, firewall, here, host, media, pc, shortcuts, sound, stats};
+use system::{autostart, firewall, here, host, media, open_apps, pc, shortcuts, sound, stats};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 

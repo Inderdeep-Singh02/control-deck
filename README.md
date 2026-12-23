@@ -42,7 +42,10 @@ it's fine to leave it running when you take the laptop out.
 ## App buttons
 
 An app's button opens it. If it is already open, the button brings back the window you used last, also when it was
-minimised.
+minimised. A small dot marks the buttons of apps that are open.
+
+Open apps without a button are in the row under the buttons. Tap one to bring it to the front. To give it a button, open
+the button picker while the app is open: it lists programs that were never installed too.
 
 ## The Sound page
 
@@ -154,7 +157,7 @@ cargo build --release
 | &nbsp;&nbsp;`pc.rs`, `sound.rs`, `media.rs` | Keys, mouse, volume, brightness and apps; outputs and mixer; play, pause and skip |
 | &nbsp;&nbsp;`stats.rs`, `here.rs`, `firewall.rs` | The Stats page's numbers; the networks the laptop is on; letting phones in |
 | &nbsp;&nbsp;`host.rs`, `shortcuts.rs` | Starting, quitting and the window; the shortcuts to choose from |
-| &nbsp;&nbsp;`on_windows/open_apps.rs` | Bringing back the window of an app that is open |
+| &nbsp;&nbsp;`open_apps.rs` | Which apps are open, and bringing one to the front |
 | &nbsp;&nbsp;`on_mac/private.rs`, `on_mac/layout.rs` | What Apple has no official way for; where letters are on the keyboard |
 | `web/index.html`, `web/icons.json` | The phone's page and the icons, built into the program |
 

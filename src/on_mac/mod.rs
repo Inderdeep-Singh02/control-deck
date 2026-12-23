@@ -8,6 +8,7 @@ pub mod here;
 pub mod host;
 mod layout;
 pub mod media;
+pub mod open_apps;
 pub mod pc;
 mod private;
 pub mod shortcuts;

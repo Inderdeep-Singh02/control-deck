@@ -40,7 +40,7 @@ struct Output {
 pub struct App {
     pub id: String,
     pub name: String,
-    source: Option<String>,
+    pub source: Option<String>,
 }
 
 thread_local! {
@@ -209,19 +209,21 @@ pub fn identify(pid: u32) -> Option<App> {
         }
         (package, path) = source_of(main)?;
     }
-    let (source, name) = match package {
-        Some(package) => {
-            let source = format!("shell:AppsFolder\\{package}");
-            let name = pc::shell_name(&source).unwrap_or_else(|| program_name(&path));
-            (source, name)
-        }
-        None => (path.clone(), program_name(&path)),
-    };
+    Some(as_app(package, &path))
+}
+
+/// Its name and an ID, which phones can also ask for its icon with.
+pub fn as_app(package: Option<String>, path: &str) -> App {
+    let listed = package.and_then(|package| {
+        let source = format!("shell:AppsFolder\\{package}");
+        Some((pc::shell_name(&source)?, source))
+    });
+    let (name, source) = listed.unwrap_or_else(|| (program_name(path), path.into()));
     let mut hasher = DefaultHasher::new(); // the same every time, so phones can keep icons
     source.to_lowercase().hash(&mut hasher);
     let app = App { id: format!("{:016x}", hasher.finish()), name, source: Some(source.clone()) };
     ICON_SOURCES.lock().unwrap().insert(app.id.clone(), source);
-    Some(app)
+    app
 }
 
 /// The same, remembered for as long as the process has sound open.

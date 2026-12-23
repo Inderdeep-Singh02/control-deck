@@ -113,7 +113,16 @@
   .key.off span, .key.live span { color: #fff; }
   .key.on span { color: inherit; }
   .key.done { animation: done .45s; }
+  .key.open::before { content: ''; position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; border-radius: 3px; background: #fff; }
   @keyframes done { 0% { box-shadow: 0 0 0 2px #fff; } 100% { box-shadow: 0 0 0 2px transparent; } }
+
+  /* ---- open apps that have no key */
+  #open { flex: none; display: flex; gap: 8px; margin: 0 -14px -6px; padding: 0 14px 6px; overflow-x: auto; scrollbar-width: none; }
+  #open::-webkit-scrollbar { display: none; }
+  #open button { flex: none; display: flex; align-items: center; gap: 7px; max-width: 180px; height: 42px; padding: 0 14px 0 10px; border-radius: 21px; transition: background-color .2s, transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+  #open button:active { background: var(--bright); transform: scale(1.05); transition-duration: .08s; }
+  #open svg, #open img { flex: none; width: 24px; height: 24px; object-fit: contain; pointer-events: none; }
+  #open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 
   /* ---- sound */
   #sound { overflow-y: auto; scrollbar-width: none; margin: 0 -6px; padding: 0 6px 6px; width: auto; }
@@ -204,6 +213,7 @@
     main > section { gap: 10px; }
     .level { height: 40px; }
     nav { height: 54px; margin-top: 10px; }
+    #open button { height: 36px; }
     #outputs .key { height: 66px; }
   }
 
@@ -226,6 +236,7 @@
     #sound:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto 1fr; align-items: start; }
     #sound #mixer { grid-column: 2; grid-row: 1 / 5; }
     #outputs .key { height: 74px; }
+    #open button { height: 34px; }
     #stats:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
     #mouse:not([hidden]) { display: grid; grid-template: "type pad" auto "row pad" auto ". pad" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.25fr); column-gap: 12px; }
     #pad { grid-area: pad; min-height: 0; height: 100%; }
@@ -236,6 +247,17 @@
     .typing #mouse:not([hidden]) { grid-template: "type row" auto "pad pad" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
     .typing #mouse .row { grid-template-columns: repeat(8, minmax(0, 1fr)); }
     .typing #pad p { display: none; }
+  }
+
+  /* ---- on its side in a browser: every bit of height is needed for the keys */
+  @media (orientation: landscape) and (max-height: 340px) {
+    #deck:not([hidden]) { display: grid; grid-template: "levels open" auto "keys keys" minmax(0, 1fr) / minmax(0, 1fr) auto; }
+    #deck .panel { grid-area: levels; }
+    #deck:has(> #open[hidden]) .panel { grid-column: 1 / 3; }
+    #keys { grid-area: keys; }
+    #open { grid-area: open; margin: -4px 0; padding: 4px 0; max-width: 192px; }
+    #open button { width: 40px; height: 40px; padding: 0; justify-content: center; }
+    #open span { display: none; }
   }
 
   /* ---- tablets, unfolded phones and computers */
@@ -275,6 +297,7 @@
   <section id="deck" role="tabpanel" aria-label="Deck">
     <div class="panel glass" id="levels"></div>
     <div id="keys"></div>
+    <div id="open" role="group" aria-label="Open apps" hidden></div>
   </section>
 
   <section id="sound" role="tabpanel" aria-label="Sound" hidden>
@@ -461,9 +484,33 @@ function showState(message) {
     key.classList.toggle('live', !!call);
     key.setAttribute('aria-pressed', !!call);
   }
+  showOpen(state.open);
   showOutputs(outputs, callsElsewhere);
   showCall(call);
   showApps(apps);
+}
+
+// A dot on the keys of open apps, and a row for those without a key.
+let othersShown = '';
+function showOpen({ deck = [], others = [] } = {}) {
+  [...$('keys').children].forEach((key, id) => key.classList.toggle('open', deck.includes(id)));
+  const now = JSON.stringify(others);
+  if (now === othersShown) return;
+  othersShown = now;
+  $('open').hidden = !others.length;
+  $('open').replaceChildren(...others.map(app => {
+    const button = document.createElement('button'), image = new Image(), name = document.createElement('span');
+    button.className = 'glass';
+    button.innerHTML = icon('app');
+    name.textContent = app.name;
+    button.setAttribute('aria-label', app.name);
+    button.append(name);
+    image.alt = ''; image.draggable = false;
+    image.onload = () => button.querySelector('svg')?.replaceWith(image);
+    image.src = `mixer/${app.id}.png`;
+    button.onclick = () => send({ t: 'front', id: app.id });
+    return button;
+  }));
 }
 
 // ------------------------------------------------------------------ sound

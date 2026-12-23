@@ -1,5 +1,11 @@
-//! Bringing back the last used window of an app that is already open.
+//! Which apps are open, and bringing one back by the window used last.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
@@ -8,8 +14,10 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
 
-use super::pc::{shell_item, take_text};
-use super::sound::source_of;
+use super::pc::{self, shell_item, take_text};
+use super::sound;
+use crate::controls::App;
+use crate::fault::{Done, say};
 
 /// Whether it is a window people would find in the taskbar, on the desktop they are looking at.
 unsafe fn is_real(window: HWND) -> bool {
@@ -49,37 +57,136 @@ fn own_id(window: HWND) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-struct App {
-    id: String,
-    /// Unless it is a Store app.
-    program: Option<String>,
+/// What a window belongs to.
+#[derive(Clone, Debug)]
+struct Owner {
+    /// If Windows knows it as an app of its own.
+    id: Option<String>,
+    program: String,
 }
 
-impl App {
-    fn new(id: &str) -> Option<Self> {
-        let item: IShellItem2 = shell_item(&format!("shell:AppsFolder\\{id}"))?;
-        let program = unsafe { item.GetString(&PKEY_Link_TargetParsingPath) }.ok().map(take_text);
-        Some(Self { id: id.into(), program: program.filter(|program| program.to_lowercase().ends_with(".exe")) })
-    }
-
-    fn has(&self, window: HWND) -> bool {
-        if let Some(own) = own_id(window) {
-            if own.eq_ignore_ascii_case(&self.id) {
-                return true;
-            }
-            // Websites installed as apps share their browser's program.
-            if own.contains("._crx_") || Self::new(&own).is_some() {
-                return false;
-            }
-        }
+impl Owner {
+    fn of(window: HWND) -> Option<Self> {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-        match source_of(pid) {
-            Some((Some(store_app), _)) => store_app.eq_ignore_ascii_case(&self.id),
-            Some((None, path)) => self.program.as_ref().is_some_and(|program| program.eq_ignore_ascii_case(&path)),
-            None => false,
+        let (store_app, program) = sound::source_of(pid)?;
+        // Websites installed as apps share their browser's program, and only their windows know the difference.
+        let own = own_id(window).filter(|own| own.contains("._crx_") || Program::new(own).is_some());
+        Some(Self { id: own.or(store_app), program })
+    }
+}
+
+/// An app a button can open.
+pub struct Program {
+    id: String,
+    /// Unless it is a Store app.
+    path: Option<String>,
+}
+
+impl Program {
+    pub fn new(id: &str) -> Option<Self> {
+        let item: IShellItem2 = shell_item(&pc::place_of(id))?;
+        let path = unsafe { item.GetString(&PKEY_Link_TargetParsingPath) }.ok().map(take_text);
+        let path = path.or_else(|| pc::is_path(id).then(|| id.to_string()));
+        Some(Self { id: id.into(), path: path.filter(|path| path.to_lowercase().ends_with(".exe")) })
+    }
+
+    fn has(&self, owner: &Owner) -> bool {
+        match &owner.id {
+            Some(id) => id.eq_ignore_ascii_case(&self.id),
+            None => self.path.as_ref().is_some_and(|path| path.eq_ignore_ascii_case(&owner.program)),
         }
     }
+}
+
+struct Open {
+    owner: Owner,
+    /// What phones know it by.
+    app: sound::App,
+    found: Instant,
+}
+
+thread_local! {
+    /// By window and by app ID, because looking these up is slow.
+    static OPEN: RefCell<HashMap<isize, Open>> = RefCell::default();
+    static PROGRAMS: RefCell<HashMap<String, Option<Program>>> = RefCell::default();
+    /// Apps in the order they are shown.
+    static ORDER: RefCell<Vec<String>> = RefCell::default();
+}
+
+/// Looks at every window, front to back.
+fn with_windows<T>(look: impl FnOnce(&[(HWND, &Open)]) -> T) -> T {
+    let windows = windows();
+    OPEN.with_borrow_mut(|known| {
+        // Some only say what they belong to when they have been open for a moment.
+        let is_sure = |open: &Open| open.found.elapsed() > Duration::from_secs(5);
+        known.retain(|window, open| is_sure(open) || !windows.iter().any(|there| there.0 as isize == *window));
+        known.retain(|window, _| windows.iter().any(|there| there.0 as isize == *window));
+        for &window in &windows {
+            if let Entry::Vacant(place) = known.entry(window.0 as isize)
+                && let Some(owner) = Owner::of(window)
+            {
+                let app = sound::as_app(owner.id.clone(), &owner.program);
+                place.insert(Open { owner, app, found: Instant::now() });
+            }
+        }
+        let seen: Vec<_> = windows.iter().filter_map(|&window| Some((window, known.get(&(window.0 as isize))?))).collect();
+        look(&seen)
+    })
+}
+
+/// {"deck": the apps with a button that are open, "others": the open apps without one}
+pub fn read(on_deck: &[String]) -> Value {
+    PROGRAMS.with_borrow_mut(|programs| {
+        for id in on_deck {
+            programs.entry(id.clone()).or_insert_with(|| Program::new(id));
+        }
+        let ourselves = std::env::current_exe().unwrap_or_default().to_string_lossy().to_lowercase();
+        with_windows(|windows| {
+            let has = |id: &String, owner| programs[id].as_ref().is_some_and(|program| program.has(owner));
+            let deck: Vec<_> = on_deck.iter().filter(|id| windows.iter().any(|(_, open)| has(id, &open.owner))).collect();
+            let others = windows.iter().map(|(_, open)| *open).filter(|open| {
+                open.owner.program.to_lowercase() != ourselves && !on_deck.iter().any(|id| has(id, &open.owner))
+            });
+            let others: Vec<_> = others.map(|open| &open.app).collect();
+            json!({"deck": deck, "others": in_order(&others)})
+        })
+    })
+}
+
+/// Each app once, the newest first. They stay where they are when another one is used.
+fn in_order(apps: &[&sound::App]) -> Vec<Value> {
+    ORDER.with_borrow_mut(|order| {
+        order.retain(|id| apps.iter().any(|app| app.id == *id));
+        let mut new = Vec::new();
+        for app in apps {
+            if !order.contains(&app.id) && !new.contains(&app.id) {
+                new.push(app.id.clone());
+            }
+        }
+        order.splice(0..0, new);
+        let named = |id: &String| apps.iter().find(|app| app.id == *id).map(|app| json!({"id": id, "name": app.name}));
+        order.iter().filter_map(named).collect()
+    })
+}
+
+/// Programs that are open but not among these apps, such as one that was never installed.
+pub fn unlisted(apps: &[App]) -> Vec<App> {
+    let ourselves = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
+    let mut found: Vec<App> = Vec::new();
+    with_windows(|windows| {
+        for (_, open) in windows {
+            let program = &open.owner.program;
+            if open.owner.id.is_none() && !found.iter().any(|app| app.id == *program) && *program != ourselves {
+                found.push(App { id: program.clone(), name: open.app.name.clone(), used: 0 });
+            }
+        }
+    });
+    if !found.is_empty() {
+        let listed: Vec<_> = apps.iter().filter_map(|app| Program::new(&app.id)?.path).collect();
+        found.retain(|app| !listed.iter().any(|path| path.eq_ignore_ascii_case(&app.id)));
+    }
+    found
 }
 
 /// Of windows from front to back, whether each is minimised: the one used last. Windows puts a window
@@ -88,12 +195,14 @@ fn last_used(minimised: &[bool]) -> Option<usize> {
     minimised.iter().position(|minimised| !minimised).or(minimised.len().checked_sub(1))
 }
 
-/// Returns whether there was a window. Call right after making sure we may bring one forward.
-pub fn bring_back(app_id: &str) -> bool {
-    let Some(app) = App::new(app_id) else { return false };
-    let windows: Vec<_> = windows().into_iter().filter(|&window| app.has(window)).collect();
+/// Returns whether there was a window, and it came.
+fn bring(is_wanted: impl Fn(&Open) -> bool) -> bool {
+    let windows = with_windows(|windows| {
+        windows.iter().filter(|(_, open)| is_wanted(open)).map(|(window, _)| *window).collect::<Vec<_>>()
+    });
     let minimised: Vec<_> = windows.iter().map(|&window| unsafe { IsIconic(window) }.as_bool()).collect();
     let Some(chosen) = last_used(&minimised) else { return false };
+    pc::let_next_window_in_front();
     unsafe {
         if minimised[chosen] {
             let _ = ShowWindowAsync(windows[chosen], SW_RESTORE); // an app that hangs must not hold us up
@@ -103,10 +212,19 @@ pub fn bring_back(app_id: &str) -> bool {
     }
 }
 
+/// For an app with a button.
+pub fn bring_back(app_id: &str) -> bool {
+    Program::new(app_id).is_some_and(|program| bring(|open| program.has(&open.owner)))
+}
+
+/// For one of the others, by the ID that `read` gave it.
+pub fn to_front(id: &str) -> Done {
+    if bring(|open| open.app.id == id) { Ok(()) } else { say("That app isn't open any more.") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pc;
 
     #[test]
     fn the_window_used_last_is_chosen() {
@@ -117,13 +235,28 @@ mod tests {
     }
 
     #[test]
+    fn apps_stay_where_they_are() {
+        let app = |id: &str| sound::App { id: id.into(), name: id.into(), source: None };
+        let (a, b, c) = (app("a"), app("b"), app("c"));
+        let ids = |apps: &[&sound::App]| -> String { in_order(apps).iter().map(|app| app["id"].as_str().unwrap()).collect() };
+        assert_eq!(ids(&[&a, &b, &a]), "ab");
+        assert_eq!(ids(&[&b, &a]), "ab"); // B was used
+        assert_eq!(ids(&[&b, &c, &a]), "cab"); // C is new
+        assert_eq!(ids(&[&c, &b]), "cb"); // A was closed
+    }
+
+    #[test]
     fn open_windows_are_matched_to_apps() {
         pc::prepare_thread();
-        let apps = pc::installed_apps();
-        for window in windows() {
-            let mine: Vec<_> = apps.iter().filter(|app| App::new(&app.id).unwrap().has(window)).collect();
-            println!("{:?}: {:?}", own_id(window), mine.iter().map(|app| &app.name).collect::<Vec<_>>());
-        }
-        assert!(App::new("nothing like it").is_none());
+        // Without buttons they are all others; with a button for each, none are.
+        let open = read(&[]);
+        println!("{open}");
+        let others = open["others"].as_array().unwrap();
+        let ids: Vec<_> = pc::installed_apps().into_iter().map(|app| app.id).collect();
+        let open = read(&ids);
+        println!("{open}");
+        assert_eq!(others.len(), open["deck"].as_array().unwrap().len());
+        assert!(open["others"].as_array().unwrap().is_empty());
+        assert!(Program::new("nothing like it").is_none() && to_front("nothing like it").is_err());
     }
 }

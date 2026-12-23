@@ -374,10 +374,20 @@ pub fn shell_name(source: &str) -> Option<String> {
     unsafe { item.GetDisplayName(SIGDN_NORMALDISPLAY) }.ok().map(take_text)
 }
 
+pub fn is_path(app_id: &str) -> bool {
+    app_id.get(1..3) == Some(":\\")
+}
+
+/// Where Explorer keeps an app. Those that aren't in the Start menu are known by their path.
+pub fn place_of(app_id: &str) -> String {
+    let listed = format!("shell:AppsFolder\\{app_id}");
+    if is_path(app_id) && shell_item::<IShellItem>(&listed).is_none() { app_id.into() } else { listed }
+}
+
 /// Windows only lets a program bring a window forward if it handled the latest input.
 ///
 /// An empty mouse move makes that us, and then we pass the right on to whatever opens next.
-fn let_next_window_in_front() {
+pub fn let_next_window_in_front() {
     let _ = send(&[mouse(MOUSEEVENTF_MOVE, 0, 0, 0)]);
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
@@ -428,7 +438,7 @@ fn unscramble(text: &str) -> String {
     text.chars().map(turn).collect()
 }
 
-/// Everything in the Start menu, by name.
+/// Everything in the Start menu and whatever else is open, by name.
 pub fn installed_apps() -> Vec<App> {
     let (used, mut found) = (time_used(), Vec::new());
     unsafe {
@@ -452,26 +462,28 @@ pub fn installed_apps() -> Vec<App> {
             found.push(App { id, name, used });
         }
     }
+    let more = open_apps::unlisted(&found);
+    found.extend(more);
     found.sort_by_key(|app| app.name.to_lowercase());
     found
 }
 
 /// A PNG of an app's own icon, or None.
 pub fn app_icon(app_id: &str) -> Option<Vec<u8>> {
-    shell_icon(&format!("shell:AppsFolder\\{app_id}"))
+    shell_icon(&place_of(app_id))
 }
 
 /// If it is already open, brings back the window used last.
 pub fn open_app(app_id: &str) -> Done {
-    let source = format!("shell:AppsFolder\\{app_id}");
+    let source = place_of(app_id);
     if shell_item::<IShellItem>(&source).is_none() {
         return say("That app isn't installed on this laptop.");
     }
-    let_next_window_in_front();
-    if open_apps::bring_back(app_id) || shell_open(&source) {
+    if open_apps::bring_back(app_id) {
         return Ok(());
     }
-    say("Windows couldn't open that app.")
+    let_next_window_in_front();
+    if shell_open(&source) { Ok(()) } else { say("Windows couldn't open that app.") }
 }
 
 pub fn open_target(target: &str) -> Done {

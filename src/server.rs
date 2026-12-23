@@ -37,7 +37,7 @@ use crate::link::{NetworkRow, Snapshot};
 use crate::fault::{Done, Fault, say};
 use crate::networks::{Approved, Network};
 use crate::worker::Worker;
-use crate::{controls, firewall, here, host, media, pc, sound, stats, wallpaper};
+use crate::{controls, firewall, here, host, media, open_apps, pc, sound, stats, wallpaper};
 
 /// The page with its icons put in.
 static PAGE: LazyLock<String> = LazyLock::new(|| {
@@ -276,9 +276,14 @@ impl Deck {
 
     async fn current_state(&self) -> Value {
         let playing = self.players.run(media::is_playing).await.unwrap_or(false);
-        let (hide_outputs, hide_apps, in_call) = {
+        let (hide_outputs, hide_apps, buttons, in_call) = {
             let now = self.now();
-            (now.deck.hide_outputs.clone(), now.deck.hide_apps.clone(), now.call.is_some())
+            let apps = now.deck.buttons.iter().map(|button| match &button.action {
+                Action::App(app) => Some(app.clone()),
+                _ => None,
+            });
+            let apps: Vec<_> = apps.collect();
+            (now.deck.hide_outputs.clone(), now.deck.hide_apps.clone(), apps, now.call.is_some())
         };
         let read = move || {
             let mut state = pc::read_state();
@@ -287,6 +292,14 @@ impl Deck {
             state["outputs"] = outputs;
             state["callsElsewhere"] = elsewhere;
             state["apps"] = sound::read_apps(&hide_apps).unwrap_or(json!([]));
+            let on_deck: Vec<_> = buttons.iter().flatten().cloned().collect();
+            let mut open = open_apps::read(&on_deck);
+            // Phones know their buttons by number.
+            let open_ids = open["deck"].take();
+            let is_open = |app: &&Option<String>| open_ids.as_array().is_some_and(|ids| ids.iter().any(|id| id.as_str() == app.as_deref()));
+            let numbers = buttons.iter().enumerate().filter(|(_, app)| app.is_some() && is_open(app));
+            open["deck"] = numbers.map(|(number, _)| number).collect();
+            state["open"] = open;
             Ok(state)
         };
         let mut state = self.laptop.run(read).await.unwrap_or(json!({}));
@@ -666,6 +679,10 @@ impl Deck {
             "appmute" => {
                 let id = text("id")?;
                 self.start(phone, async move { deck.then_refresh(move || sound::toggle_app_mute(&id)).await });
+            }
+            "front" => {
+                let id = text("id")?;
+                self.start(phone, async move { deck.laptop.run(move || open_apps::to_front(&id)).await });
             }
             "mute" => self.start(phone, async move { deck.then_refresh(pc::toggle_mute).await }),
             "call" => self.start(phone, async move { deck.toggle_call().await }),
