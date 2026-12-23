@@ -1075,6 +1075,19 @@ mod tests {
     const SOCKET: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
                           Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
 
+    /// Connects as a phone, and waits until it has been told how things are. That can take a while on a busy computer.
+    async fn phone(deck: &Deck) -> TcpStream {
+        let (mut stream, mut heard) = ask(HOME, deck, &format!("/{}/ws", deck.key), SOCKET).await.unwrap();
+        assert!(heard.starts_with("HTTP/1.1 101"), "{heard}");
+        let mut part = vec![0; 65536];
+        while !heard.contains(r#""t":"state""#) {
+            let length = timeout(Duration::from_secs(20), stream.read(&mut part)).await.unwrap().unwrap();
+            assert!(length > 0, "cut off too early");
+            heard.push_str(&String::from_utf8_lossy(&part[..length]));
+        }
+        stream
+    }
+
     /// Waits for the other side to end the connection.
     async fn is_cut(stream: &mut TcpStream) -> bool {
         let mut rest = vec![0; 65536];
@@ -1099,17 +1112,16 @@ mod tests {
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
         assert!(answer.contains("no-store") && answer.contains("DENY") && answer.contains("no-referrer"));
         // A phone is connected when the laptop moves to a café: it is cut off, and so are idle connections.
-        let (mut phone, answer) = ask(HOME, &deck, &format!("{page}ws"), SOCKET).await.unwrap();
-        assert!(answer.starts_with("HTTP/1.1 101"), "{answer}");
+        let mut connected = phone(&deck).await;
         deck.follow(vec![network("cafe", CAFE)]).await;
-        assert!(is_cut(&mut phone).await && is_cut(&mut idle).await);
+        assert!(is_cut(&mut connected).await && is_cut(&mut idle).await);
         assert!(ask(HOME, &deck, &page, "").await.is_none());
         assert!(ask(CAFE, &deck, &page, "").await.is_none());
         // A café that hands out the same address as home is still a different network.
         deck.follow(vec![network("home", HOME)]).await;
-        let (mut phone, _) = ask(HOME, &deck, &format!("{page}ws"), SOCKET).await.unwrap();
+        let mut connected = phone(&deck).await;
         deck.follow(vec![network("cafe", HOME)]).await;
-        assert!(is_cut(&mut phone).await);
+        assert!(is_cut(&mut connected).await);
         assert!(ask(HOME, &deck, &page, "").await.is_none());
         // Not knowing where we are counts as not approved.
         deck.follow(vec![network("home", HOME)]).await;
@@ -1118,12 +1130,12 @@ mod tests {
         assert!(ask(HOME, &deck, &page, "").await.is_none());
         // Taking approval back cuts phones off too, and both choices are remembered.
         deck.follow(vec![network("home", HOME)]).await;
-        let (mut phone, _) = ask(HOME, &deck, &format!("{page}ws"), SOCKET).await.unwrap();
+        let mut connected = phone(&deck).await;
         let file = deck.home.join("data").join("networks.json");
         assert!(Approved::open(&file).has(&network("home", HOME)));
         deck.approve("home", false);
         deck.follow(vec![network("home", HOME)]).await;
-        assert!(is_cut(&mut phone).await);
+        assert!(is_cut(&mut connected).await);
         assert!(ask(HOME, &deck, &page, "").await.is_none());
         assert!(!Approved::open(&file).has(&network("home", HOME)));
         done(deck);

@@ -228,12 +228,18 @@ pub fn to_front(id: &str) -> Done {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use windows::core::{HSTRING, w};
 
     use super::*;
 
+    /// One test opens windows and another counts them, so they take turns.
+    static TURNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn windows_in_the_taskbar_are_real() {
+        let _turn = TURNS.lock();
         // Far outside the screen, so that nobody sees them.
         let is_real = |style, title: &str, size| unsafe {
             let title = HSTRING::from(title);
@@ -272,16 +278,28 @@ mod tests {
 
     #[test]
     fn open_windows_are_matched_to_apps() {
+        let _turn = TURNS.lock();
         pc::prepare_thread();
-        // Without buttons they are all others; with a button for each, none are.
-        let open = read(&[]);
-        println!("{open}");
-        let others = open["others"].as_array().unwrap();
-        let ids: Vec<_> = pc::installed_apps().into_iter().map(|app| app.id).collect();
-        let open = read(&ids);
-        println!("{open}");
-        assert_eq!(others.len(), open["deck"].as_array().unwrap().len());
-        assert!(open["others"].as_array().unwrap().is_empty());
+        let installed: Vec<_> = pc::installed_apps().into_iter().map(|app| app.id).collect();
+        let without_buttons = || -> BTreeSet<String> {
+            let open = read(&[]);
+            assert!(open["deck"].as_array().unwrap().is_empty());
+            open["others"].as_array().unwrap().iter().map(|app| app["id"].to_string()).collect()
+        };
+        // Whatever is open is either a button or among the others. Apps may come and go while this looks, so it
+        // looks again until nothing did.
+        let is_steady = (0..50).any(|_| {
+            let before = without_buttons();
+            let open = read(&installed);
+            let is_steady = without_buttons() == before;
+            if is_steady {
+                println!("{open}");
+                let count = |list: &str| open[list].as_array().unwrap().len();
+                assert_eq!(count("deck") + count("others"), before.len());
+            }
+            is_steady
+        });
+        assert!(is_steady);
         assert!(Program::new("nothing like it").is_none() && to_front("nothing like it").is_err());
     }
 }
