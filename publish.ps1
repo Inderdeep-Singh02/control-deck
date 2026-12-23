@@ -2,8 +2,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File publish.ps1 0.2.0
 #
-# It tests the app, sends the version to GitHub, waits while GitHub builds the Windows and the Mac app
-# (about 15 minutes), signs both and announces them. If it stops halfway, run it again.
+# It tests the app, sends the version to GitHub, waits while GitHub builds the Windows app (about
+# 10 minutes), signs it and announces it. If it stops halfway, run it again.
 param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version)
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +43,7 @@ Invoke-Step 'Sending it to GitHub' { git push --quiet origin main "v$Version" }
 
 $folder = Join-Path ([IO.Path]::GetTempPath()) "control-deck-$Version"
 New-Item -ItemType Directory -Force $folder | Out-Null
-$files = 'ControlDeck.exe', 'Control-Deck.zip'
+$files = @('ControlDeck.exe') # the Mac app is not part of it for now, see release.yml
 Write-Host "Waiting for GitHub to build it. You can watch at $($page -replace 'releases$', 'actions')"
 $end = (Get-Date).AddMinutes(45)
 foreach ($file in $files) {
@@ -58,7 +58,7 @@ foreach ($file in $files) {
     }
 }
 
-Invoke-Step 'Signing' { cargo run --quiet --example publish -- sign $Version "$folder\ControlDeck.exe" "$folder\Control-Deck.zip" }
+Invoke-Step 'Signing' { cargo run --quiet --example publish -- sign $Version ($files | ForEach-Object { "$folder\$_" }) }
 if (git status --porcelain) {
     Invoke-Step 'Announcing it' { git add update.txt; git commit --quiet --message "Announce $Version" }
 }

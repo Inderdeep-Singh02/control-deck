@@ -1,17 +1,16 @@
-# Tests the Mac version on a real Mac and makes the app. Runs for every new version, and when started by
-# hand under Actions > Mac app > Run workflow. The app is then at the bottom of that run's page.
+# Tests the Mac version on a real Mac and makes the app. Start it by hand under Actions > Mac app > Run
+# workflow. The app is then at the bottom of that run's page.
 name: Mac app
 
 on:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   app:
-    runs-on: macos-15-intel # GitHub often has none of its Apple Macs free. This one builds for both kinds.
+    runs-on: macos-latest # macos-15-intel is free more often, but needs about seven times as long
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

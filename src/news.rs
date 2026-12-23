@@ -19,6 +19,7 @@ pub struct News {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Download {
+    /// 0 if there is none for this kind of computer.
     pub size: u64,
     pub sha256: String,
 }
@@ -42,6 +43,13 @@ impl News {
 
     pub fn is_newer_than(&self, version: &str) -> bool {
         numbers(&self.version) > numbers(version)
+    }
+
+    /// The file for this kind of computer, if this version has one.
+    #[allow(dead_code)] // publishing needs both
+    pub fn file(&self) -> Option<&Download> {
+        let file = if cfg!(target_os = "macos") { &self.mac } else { &self.windows };
+        (file.size > 0).then_some(file)
     }
 }
 
@@ -83,6 +91,16 @@ mod tests {
         }
         // Signed, but no version. It becomes part of an address, so nothing else may pass.
         assert_eq!(News::read(&News { version: "../1.0".into(), ..news }.sign(&mine), &key), None);
+    }
+
+    #[test]
+    fn a_version_can_be_for_one_kind_of_computer() {
+        let file = |size| Download { size, sha256: "ab".into() };
+        let (here, elsewhere) = if cfg!(target_os = "macos") { (0, 5) } else { (5, 0) };
+        let news = |windows, mac| News { version: "1.0.0".into(), windows: file(windows), mac: file(mac) };
+        assert_eq!(news(5, 0).file().is_some(), here == 5);
+        assert_eq!(news(0, 5).file().is_some(), elsewhere == 5);
+        assert_eq!(news(7, 7).file(), Some(&file(7)));
     }
 
     #[test]

@@ -70,7 +70,7 @@ impl Updates {
 
     fn heard(&self, news: News, tell: impl Fn(&str)) {
         let mut found = self.found.lock().unwrap();
-        if !news.is_newer_than(VERSION) || matches!(found.0, Some(Update::Coming(_))) {
+        if !news.is_newer_than(VERSION) || news.file().is_none() || matches!(found.0, Some(Update::Coming(_))) {
             return;
         }
         let version = news.version.clone();
@@ -103,9 +103,11 @@ impl Updates {
         std::thread::spawn(move || {
             log(format!("updating to {}", news.version));
             let spot = host::download_spot();
-            let what = if cfg!(target_os = "macos") { &news.mac } else { &news.windows };
             let address = format!("{PAGE}/download/v{}/{}", news.version, host::DOWNLOAD);
-            let done = fetch(&address, what, &spot, |percent| me.say(Update::Coming(percent)))
+            let done = news
+                .file()
+                .ok_or_else(|| "There is none for this computer yet.".to_string())
+                .and_then(|what| fetch(&address, what, &spot, |percent| me.say(Update::Coming(percent))))
                 .and_then(|()| host::change_to(&spot, &arguments()).map_err(|error| error.to_string()));
             let _ = std::fs::remove_file(&spot);
             match done {

@@ -2,8 +2,9 @@
 //!
 //!   cargo run --example publish -- key
 //!       Makes the signing key if there is none yet, and shows the half that goes in src/news.rs.
-//!   cargo run --example publish -- sign <version> <ControlDeck.exe> <Control-Deck.zip>
-//!       Writes update.txt, which tells every Control Deck that this version is out.
+//!   cargo run --example publish -- sign <version> <ControlDeck.exe> [<Control-Deck.zip>]
+//!       Writes update.txt, which tells every Control Deck that this version is out. Without the zip,
+//!       only those on Windows.
 
 use std::path::{Path, PathBuf};
 
@@ -44,14 +45,16 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["key"] => println!("{}", hex(keys().unwrap_or_else(new_keys).pk.as_ref())),
-        ["sign", version, windows, mac] => {
+        ["sign", version, windows, ref mac @ ..] if mac.len() < 2 => {
             let keys = keys().expect("there is no signing key on this computer");
-            let news = News { version: version.into(), windows: describe(windows), mac: describe(mac) };
+            let none = || Download { size: 0, sha256: String::new() };
+            let mac = mac.first().map_or_else(none, |mac| describe(mac));
+            let news = News { version: version.into(), windows: describe(windows), mac };
             let text = news.sign(&keys);
             assert_eq!(News::read(&text, KEY), Some(news), "the app would not accept this key or version");
             std::fs::write("update.txt", text).unwrap();
             println!("update.txt now says {version}");
         }
-        _ => println!("publish key | publish sign <version> <ControlDeck.exe> <Control-Deck.zip>"),
+        _ => println!("publish key | publish sign <version> <ControlDeck.exe> [<Control-Deck.zip>]"),
     }
 }

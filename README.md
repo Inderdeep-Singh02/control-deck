@@ -12,9 +12,9 @@ mic or lock the screen.
 - **Private:** it works over your own Wi-Fi, your phone's hotspot or the USB cable, never through the internet.
 - **Light:** it uses next to nothing while it waits next to the clock.
 
-**[Download for Windows or Mac](https://github.com/Inderdeep-Singh02/control-deck/releases/latest)**
+**[Download for Windows](https://github.com/Inderdeep-Singh02/control-deck/releases/latest)**
 
-The Mac version is new and has not been used on a MacBook yet. Read [On a Mac](#on-a-mac) first.
+A Mac version is on its way. See [On a Mac](#on-a-mac).
 
 ## What's on it
 
@@ -124,8 +124,8 @@ Names only have to match the beginning (for outputs, any part) of what Windows s
 
 ## On a Mac
 
-The same app, made for macOS 12 and later. **It is new:** it opens and passes its tests on a
-Mac, but has not been used on a MacBook with a phone yet, so expect a few rough edges.
+The same app, made for macOS 12 and later. **It is not on the download page yet:** it opens and passes its tests on a
+Mac, but has not been used on a MacBook with a phone yet. This is how it will work.
 
 1. Open `Control-Deck.zip`, move **Control Deck** to Applications and open it. macOS stops it once, because it doesn't
    come from a registered developer. Go to **System Settings > Privacy & Security**, scroll down and click **Open

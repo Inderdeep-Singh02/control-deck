@@ -35,8 +35,11 @@ make it. From Windows, `cargo check --target aarch64-apple-darwin --all-targets`
 powershell -ExecutionPolicy Bypass -File publish.ps1 0.2.0
 ```
 
-This tests the app, marks the version in git and sends it to GitHub, which builds both apps and puts them on the download
-page. The script then signs them and announces the version in `update.txt`, which is what every Control Deck reads.
+This tests the app, marks the version in git and sends it to GitHub, which builds the Windows app and puts it on the
+download page. The script then signs it and announces the version in `update.txt`, which is what every Control Deck reads.
+
+The Mac app is not part of this for now, because GitHub often has no Mac free. `update.txt` then says that there is none,
+and Control Deck on a Mac offers no update.
 
 - The repository has to be public: from a private one, nobody can download the update.
 - The signing key is in `.control-deck\signing-key.txt` in the publisher's user folder, never in this project. Keep a copy.
