@@ -6,7 +6,7 @@ use std::collections::hash_map::Entry;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
 use windows::Win32::UI::Shell::IShellItem2;
@@ -20,17 +20,21 @@ use crate::controls::App;
 use crate::fault::{Done, say};
 
 /// Whether it is a window people would find in the taskbar, on the desktop they are looking at.
+/// Some of those have no title, such as TablePlus's.
 unsafe fn is_real(window: HWND) -> bool {
     unsafe {
         let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
         let owned = GetWindow(window, GW_OWNER).is_ok_and(|owner| IsWindowVisible(owner).as_bool());
-        let listed = style & WS_EX_APPWINDOW.0 != 0 || (style & WS_EX_TOOLWINDOW.0 == 0 && !owned);
+        let listed = style & WS_EX_APPWINDOW.0 != 0 || (style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0 && !owned);
         let mut cloaked = 0u32; // on another desktop, or a Store app that is asleep
         let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut u32 as _, size_of::<u32>() as u32);
+        let mut place = RECT::default();
+        let _ = GetWindowRect(window, &mut place);
         IsWindowVisible(window).as_bool()
             && listed
             && cloaked == 0
-            && GetWindowTextLengthW(window) > 0
+            && place.right > place.left
+            && place.bottom > place.top
             && window != GetShellWindow()
     }
 }
@@ -224,7 +228,28 @@ pub fn to_front(id: &str) -> Done {
 
 #[cfg(test)]
 mod tests {
+    use windows::core::{HSTRING, w};
+
     use super::*;
+
+    #[test]
+    fn windows_in_the_taskbar_are_real() {
+        // Far outside the screen, so that nobody sees them.
+        let is_real = |style, title: &str, size| unsafe {
+            let title = HSTRING::from(title);
+            let shown = WS_POPUP | WS_VISIBLE;
+            let window = CreateWindowExW(style, w!("STATIC"), &title, shown, -9000, -9000, size, size, None, None, None, None);
+            let window = window.unwrap();
+            let real = is_real(window);
+            DestroyWindow(window).unwrap();
+            real
+        };
+        let plain = WINDOW_EX_STYLE(0);
+        assert!(is_real(plain, "Notes", 90));
+        assert!(is_real(plain, "", 90) && is_real(WS_EX_APPWINDOW, "", 90)); // as TablePlus
+        assert!(!is_real(plain, "Notes", 0));
+        assert!(!is_real(WS_EX_TOOLWINDOW, "Notes", 90) && !is_real(WS_EX_NOACTIVATE, "Notes", 90));
+    }
 
     #[test]
     fn the_window_used_last_is_chosen() {
