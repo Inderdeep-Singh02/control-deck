@@ -484,6 +484,17 @@ pub fn open_target(target: &str) -> Done {
     if open(&full) { Ok(()) } else { say(format!("Couldn't open {target}")) }
 }
 
+/// Where people keep their videos. macOS asks them before the first look into the last two.
+pub fn video_folders() -> Vec<std::path::PathBuf> {
+    let home = std::env::home_dir().unwrap_or_default();
+    ["Movies", "Downloads", "Desktop"].into_iter().map(|folder| home.join(folder)).collect()
+}
+
+/// Phones show a sign instead.
+pub fn video_picture(_: &std::path::Path) -> Option<Vec<u8>> {
+    None
+}
+
 // ----------------------------------------------------------------- wallpaper
 
 pub fn wallpaper_path() -> Option<String> {

@@ -24,7 +24,7 @@ A Mac version is on its way. See [On a Mac](#on-a-mac).
 | Page | What it does |
 | --- | --- |
 | **Deck** | Your buttons and cards. Swipe for more pages. The row below shows other open apps: tap one to bring it to the front. |
-| **Sound** | What's playing, headphones or speakers, each app's volume, and ready for a call with one tap. |
+| **Sound** | What's playing, headphones or speakers, each app's volume, ready for a call with one tap, and your videos. |
 | **Sessions** | Which Claude Code and Codex sessions wait for you, work or are done. |
 | **Stats** | Processor, memory, graphics, disk, network and the busiest apps, live. |
 | **Trackpad** | Move the mouse, scroll, drag and type from your phone. |
@@ -93,11 +93,19 @@ Whatever plays on the laptop shows its cover, title and artist on the Sound page
 - Skip, go back, shuffle, repeat, or slide to another moment, as far as the player allows it.
 - If several things play, such as Spotify and a video, tap a name to choose which one you control.
 
+## Watch here
+
+- **YouTube:** with a video in the front tab of Chrome, Edge or Brave, the player has a phone button. The video pauses on the
+  laptop and goes on where you are, from the same second. **Back to the laptop** does the reverse. An iPhone may want one
+  more tap on the video first. A few videos only play on YouTube itself, and then there is a button for that.
+- **Your own videos:** **Videos** on the Sound page lists the newest ones in the laptop's Videos, Downloads and Desktop
+  folders. Most MP4 and MOV files play everywhere. For others it depends on the phone.
+
 ## Coding sessions
 
 The **Sessions** page is there if you use Claude Code (in its app or a terminal) or Codex on the laptop. Sessions that wait
-for you come first: with a question, or for permission. The number on the tab says how many. Tap a session to bring its
-window to the front.
+for you come first: with a question, or for permission. The number on the tab says how many. Tap a session to open it
+on the laptop: in the Claude app the session itself, otherwise its terminal.
 
 | It says | What that means |
 | --- | --- |
@@ -197,6 +205,7 @@ What is different:
 
 - **No volume per app** and **no song titles.** macOS doesn't share either, so the Sound page shows the main volume, the
   outputs, and play, next and previous.
+- **YouTube can't move to the phone**, for the same reason. Your own videos play there, without pictures in the list.
 - **App buttons** bring back all windows of an open app, with the one you used last in front.
 - **Play/Pause** presses the media key, and macOS picks the player. After pausing, the phone can go on saying "Pause"
   for a while, because many apps keep their sound open.
@@ -222,5 +231,7 @@ and reopen the deck. If your phone has Reduce Transparency on, the glass becomes
 - **Anyone with your deck link on an approved network can control the laptop.** For a new link, quit the app, delete `data\key.txt`, open the app and scan the new code.
 - The connection is not encrypted, which is why networks need approval. In public, use your hotspot or the cable.
 - If you open the deck on your phone on a shared Wi-Fi, someone there could still see the link. It won't work for them there, but make a new link if you're worried.
-- The names of songs and coding sessions go to your phone and nowhere else.
+- The names of songs, videos and coding sessions go to your phone and nowhere else.
+- A phone with your link can watch the videos in the **Videos** list. It can't open any other file.
+- A YouTube video on your phone comes from YouTube, which learns the laptop's name on your network but not your link.
 - If something goes wrong, look in `data\log.txt`. It never contains what you type.

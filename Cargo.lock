@@ -4018,6 +4018,7 @@ dependencies = [
  "dispatch2",
  "ed25519-compact",
  "eframe",
+ "http-body",
  "image",
  "libc",
  "objc2 0.6.5",

@@ -20,7 +20,7 @@ use axum::body::Bytes;
 use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as UrlPath, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::serve::{IncomingStream, Listener};
@@ -38,6 +38,7 @@ use crate::fault::{Done, Fault, say};
 use crate::networks::{Approved, Network};
 use crate::sessions::Places;
 use crate::themes::THEMES;
+use crate::videos::{self, Video};
 use crate::worker::Worker;
 use crate::{controls, firewall, here, host, media, open_apps, pc, sound, stats, wallpaper};
 
@@ -71,6 +72,8 @@ pub struct Deck {
     players: Worker,
     /// Measures while a phone has the Stats tab open, and asks the firewall, which is slow.
     meter: Worker,
+    /// Looks for the person's own videos when a phone asks.
+    films: Worker,
     /// Where coding tools keep their notes.
     coding: Arc<Places>,
     now: Mutex<Now>,
@@ -94,6 +97,8 @@ struct Now {
     /// The newest last.
     covers: Vec<(String, &'static str, Bytes)>,
     icons: HashMap<String, Option<Bytes>>,
+    /// Those phones were told about, and so may ask for.
+    videos: Vec<Video>,
     /// (what it was made from, JPEG)
     wallpaper: Option<((String, Option<SystemTime>), Bytes)>,
     /// {slider: the newest value not yet applied}
@@ -172,6 +177,7 @@ impl Deck {
             laptop: Worker::start("laptop", pc::prepare_thread),
             players: Worker::start("players", pc::prepare_players_thread),
             meter: Worker::start("meter", pc::prepare_thread),
+            films: Worker::start("films", pc::prepare_thread),
             coding: Arc::new(Places::usual()),
             now: Mutex::new(Now {
                 phones: HashMap::new(),
@@ -183,6 +189,7 @@ impl Deck {
                 rooms: [Room::default(), Room::SIDEWAYS],
                 covers: Vec::new(),
                 icons: HashMap::new(),
+                videos: Vec::new(),
                 wallpaper: None,
                 wanted: HashMap::new(),
                 call: None,
@@ -613,6 +620,43 @@ impl Deck {
         self.after_music(&what, result).await
     }
 
+    /// A phone goes on with what plays here.
+    async fn hand_over(&self, phone: u64, player: String) -> Done {
+        let mut video = self.players.run(move || media::hand_over(&player)).await.map_err(|fault| match fault {
+            Fault::Other(error) => {
+                log(format!("hand over: {error}"));
+                Fault::Say("Couldn't get that video. Try again.".into())
+            }
+            said => said,
+        })?;
+        video["t"] = json!("watch");
+        self.tell(phone, &video);
+        self.refresh().await;
+        Ok(())
+    }
+
+    async fn find_videos(&self, phone: u64) -> Done {
+        let found = self.films.run(|| Ok(videos::find(&pc::video_folders()))).await?;
+        let about = |video: &Video| json!({"id": video.id, "name": video.name, "place": video.place, "size": video.size});
+        self.tell(phone, &json!({"t": "videos", "all": found.iter().map(about).collect::<Vec<_>>()}));
+        self.now().videos = found;
+        Ok(())
+    }
+
+    /// Shows a coding session on the laptop: its window, and in the app the session itself.
+    async fn show_session(&self, phone: u64, pid: u32) -> Done {
+        let coding = self.coding.clone();
+        let show = move || {
+            let found = open_apps::bring_process(pid);
+            Ok(coding.link(pid).is_some_and(|link| pc::open_target(&link).is_ok()) || found)
+        };
+        if !self.laptop.run(show).await? {
+            return say("Couldn't find its window on the laptop.");
+        }
+        self.tell(phone, &json!({"t": "note", "text": "Opened on the laptop."}));
+        Ok(())
+    }
+
     async fn after_music(&self, what: &str, result: Done<String>) -> Done {
         self.refresh().await;
         if result.is_ok() {
@@ -760,15 +804,21 @@ impl Deck {
                 // Only one that phones were told about, never just any program.
                 let id = text("id")?;
                 let known = self.now().state["sessions"].as_array()?.iter().any(|session| session["id"] == *id);
-                let pid = id.parse().ok().filter(|_| known);
+                let pid = id.parse().ok().filter(|_| known)?;
+                self.start(phone, async move { deck.show_session(phone, pid).await });
+            }
+            "watch" => {
+                let player = text("id")?;
+                self.start(phone, async move { deck.hand_over(phone, player).await });
+            }
+            "back" => {
+                let (player, at) = (text("id")?, message["at"].as_f64()? as i64);
                 self.start(phone, async move {
-                    let found = match pid {
-                        Some(pid) => deck.laptop.run(move || Ok(open_apps::bring_process(pid))).await?,
-                        None => false,
-                    };
-                    if found { Ok(()) } else { say("Couldn't find its window on the laptop.") }
+                    let result = deck.players.run(move || media::take_back(&player, at)).await;
+                    deck.after_music("back", result).await
                 });
             }
+            "videos" => self.start(phone, async move { deck.find_videos(phone).await }),
             "room" => {
                 let length = |key: &str| message[key].as_f64().map(|n| n as f32).filter(|n| (0.0..5000.0).contains(n));
                 let room = Room { wide: length("w")?, high: length("h")?, sliders: length("sliders")?, gap: length("gap")? };
@@ -940,6 +990,7 @@ impl Deck {
             .route("/{key}/app/{icon}", get(app_icon))
             .route("/{key}/mixer/{icon}", get(mixer_icon))
             .route("/{key}/cover/{name}", get(cover_image))
+            .route("/{key}/video/{name}", get(video_file))
             .route("/{key}/wallpaper.jpg", get(wallpaper_image))
             .with_state(self)
     }
@@ -1020,6 +1071,21 @@ async fn cover_image(State(deck): Shared, UrlPath((key, name)): UrlPath<(String,
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ];
     Ok((headers, bytes).into_response())
+}
+
+/// One of the person's own videos, or with .jpg a still from it.
+async fn video_file(State(deck): Shared, UrlPath((key, name)): UrlPath<(String, String)>, asked: HeaderMap) -> Answer {
+    deck.from_phone(&key)?;
+    let id = name.strip_suffix(".jpg");
+    let known = deck.now().videos.iter().find(|video| video.id == id.unwrap_or(&name)).cloned();
+    let video = known.ok_or_else(not_found)?;
+    if id.is_none() {
+        let part = asked.get(header::RANGE).and_then(|range| range.to_str().ok());
+        return Ok(videos::serve(video, part).await);
+    }
+    let still = deck.films.run(move || Ok(pc::video_picture(&video.path))).await.unwrap_or(None);
+    let headers = [(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=86400")];
+    Ok((headers, still.ok_or_else(not_found)?).into_response())
 }
 
 /// The laptop's own wallpaper, so the glass has something to sit on.
@@ -1204,6 +1270,29 @@ mod tests {
         let mut rest = vec![0; 65536];
         let end = async { while matches!(stream.read(&mut rest).await, Ok(length) if length > 0) {} };
         timeout(Duration::from_secs(2), end).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn phones_get_only_videos_they_were_told_about() {
+        let deck = deck(18775);
+        std::fs::write(deck.home.join("Trip.mp4"), (0..=255).collect::<Vec<u8>>()).unwrap();
+        deck.follow(vec![network("home", HOME)]).await;
+        deck.approve("home", true);
+        deck.follow(vec![network("home", HOME)]).await;
+        let found = videos::find(std::slice::from_ref(&deck.home));
+        let film = format!("/{}/video/{}", deck.key, found[0].id);
+        let get = async |path: &str, more: &str| ask(HOME, &deck, path, more).await.unwrap().1;
+        assert!(get(&film, "").await.starts_with("HTTP/1.1 404"), "nobody was told about it yet");
+        deck.now().videos = found;
+        let part = get(&film, "Range: bytes=65-67\r\n").await.to_lowercase();
+        assert!(part.starts_with("http/1.1 206") && part.contains("content-range: bytes 65-67/256") && part.ends_with("abc"), "{part}");
+        assert!(part.contains("content-length: 3") && part.contains("video/mp4"), "{part}");
+        assert!(get(&film, "Range: bytes=256-\r\n").await.starts_with("HTTP/1.1 416"));
+        assert!(get(&film, "").await.contains("content-length: 256"));
+        let wrong = format!("/{}/video/{}", "x".repeat(deck.key.len()), deck.now().videos[0].id);
+        assert!(get(&wrong, "").await.starts_with("HTTP/1.1 404"));
+        deck.follow(vec![]).await;
+        done(deck);
     }
 
     #[tokio::test]

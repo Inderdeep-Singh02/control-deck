@@ -77,6 +77,15 @@ pub fn skip(forward: bool) -> Done<String> {
     Ok("pressed the media key".into())
 }
 
+/// Without knowing what plays, there is nothing to hand over.
+pub fn hand_over(_id: &str) -> Done<Value> {
+    say("Macs don't tell other apps what is playing.")
+}
+
+pub fn take_back(_id: &str, _at: i64) -> Done<String> {
+    say("Macs don't tell other apps what is playing.")
+}
+
 /// Macs have no volume per app, and so no mixer.
 pub fn no_mixer<T>() -> Done<T> {
     say("Macs only have one volume for all apps.")

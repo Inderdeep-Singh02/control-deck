@@ -169,6 +169,13 @@ fn agent(patience: Duration) -> Agent {
     config.build().into()
 }
 
+/// Something small from elsewhere.
+#[cfg(windows)]
+pub fn small_file(address: &str, most: u64) -> Result<Vec<u8>, String> {
+    let mut answer = agent(Duration::from_secs(10)).get(address).call().map_err(|error| error.to_string())?;
+    answer.body_mut().with_config().limit(most).read_to_vec().map_err(|error| error.to_string())
+}
+
 fn look() -> Result<News, String> {
     let mut answer = agent(Duration::from_secs(40)).get(NEWS).call().map_err(|error| error.to_string())?;
     let text = answer.body_mut().with_config().limit(10_000).read_to_string().map_err(|error| error.to_string())?;

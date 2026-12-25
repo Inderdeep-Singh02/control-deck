@@ -17,6 +17,7 @@ mod sessions;
 mod symbols;
 mod themes;
 mod update;
+mod videos;
 mod wallpaper;
 mod window;
 mod worker;

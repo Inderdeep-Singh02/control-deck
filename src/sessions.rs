@@ -63,6 +63,16 @@ impl Places {
         Some(found)
     }
 
+    /// The address that shows this session in the app it runs in. Those in a terminal have none.
+    pub fn link(&self, pid: u32) -> Option<String> {
+        let note: Value = serde_json::from_slice(&fs::read(self.claude.join(format!("{pid}.json"))).ok()?).ok()?;
+        claude_session(&note)?; // still the same one
+        let id = note["hostSessionId"].as_str()?;
+        let is_plain = |letter: u8| letter.is_ascii_alphanumeric() || letter == b'-';
+        let fits = id.strip_prefix("local_").is_some_and(|rest| (1..=64).contains(&rest.len()) && rest.bytes().all(is_plain));
+        fits.then(|| format!("claude://code/continue?session={id}"))
+    }
+
     /// Those that still run something. Looks right away when another session ends its turn.
     fn busy(&self, done: Vec<u32>) -> Vec<u32> {
         if done.is_empty() {
@@ -274,6 +284,24 @@ mod tests {
         let states: Vec<_> = found.iter().map(|one| (one["id"].as_str().unwrap(), one["status"].as_str().unwrap())).collect();
         assert_eq!(states, [("b", "working"), ("a", "done")]);
         assert_eq!(found[0]["name"], "site");
+        done(places);
+    }
+
+    #[test]
+    fn sessions_in_the_app_can_be_opened() {
+        let places = places("links");
+        fs::create_dir_all(&places.claude).unwrap();
+        let me = std::process::id();
+        let link = |host: Value| {
+            let note = json!({"pid": me, "status": "idle", "startedAt": 1, "statusUpdatedAt": 60_000, "promptedAt": 5, "hostSessionId": host});
+            fs::write(places.claude.join(format!("{me}.json")), note.to_string()).unwrap();
+            places.link(me)
+        };
+        assert_eq!(link(json!("local_1a-2B")).unwrap(), "claude://code/continue?session=local_1a-2B");
+        for other in [json!(null), json!("local_"), json!("cloud_1"), json!("local_1&prompt=x"), json!("local_../new")] {
+            assert_eq!(link(other), None);
+        }
+        assert_eq!(places.link(0), None);
         done(places);
     }
 

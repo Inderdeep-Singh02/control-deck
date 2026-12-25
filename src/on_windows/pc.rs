@@ -494,25 +494,60 @@ pub fn open_target(target: &str) -> Done {
     if shell_open(&expanded) { Ok(()) } else { say(format!("Couldn't open {target}")) }
 }
 
+/// Where people keep their videos.
+pub fn video_folders() -> Vec<std::path::PathBuf> {
+    let place = |id| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(take_text);
+    [FOLDERID_Videos, FOLDERID_Downloads, FOLDERID_Desktop].into_iter().filter_map(place).map(Into::into).collect()
+}
+
+/// A still from a video, as a JPEG. The first time, this can take a second.
+pub fn video_picture(path: &std::path::Path) -> Option<Vec<u8>> {
+    let mut shape = BITMAP::default();
+    let mut pixels;
+    unsafe {
+        let factory: IShellItemImageFactory = shell_item(&path.to_string_lossy())?;
+        let bitmap = factory.GetImage(SIZE { cx: 320, cy: 180 }, SIIGBF_THUMBNAILONLY).ok()?;
+        GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut shape as *mut _ as _));
+        pixels = vec![0u8; (shape.bmWidth * shape.bmHeight * 4) as usize];
+        let rows = copy_pixels(bitmap, shape.bmWidth, shape.bmHeight, &mut pixels);
+        let _ = DeleteObject(bitmap.into());
+        if rows == 0 || rows != shape.bmHeight {
+            return None;
+        }
+    }
+    let colours = pixels.chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect();
+    let picture = image::RgbImage::from_raw(shape.bmWidth as u32, shape.bmHeight as u32, colours)?;
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 78).encode_image(&picture).ok()?;
+    Some(jpeg)
+}
+
+/// Copies a bitmap from its top row down, and says how many rows that were.
+unsafe fn copy_pixels(bitmap: HBITMAP, wide: i32, high: i32, pixels: &mut [u8]) -> i32 {
+    let header = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: wide,
+        biHeight: -high, // negative: top row first
+        biPlanes: 1,
+        biBitCount: 32,
+        ..Default::default()
+    };
+    let mut info = BITMAPINFO { bmiHeader: header, ..Default::default() };
+    unsafe {
+        let screen = GetDC(None);
+        let rows = GetDIBits(screen, bitmap, 0, high as u32, Some(pixels.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(None, screen);
+        rows
+    }
+}
+
 /// `side` is how many pixels to ask for.
 fn shell_image(source: &str, side: i32) -> Option<image::RgbaImage> {
     let mut pixels = vec![0u8; (side * side * 4) as usize];
     unsafe {
         let factory: IShellItemImageFactory = shell_item(source)?;
         let bitmap = factory.GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY).ok()?;
-        let header = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: side,
-            biHeight: -side, // negative: top row first
-            biPlanes: 1,
-            biBitCount: 32,
-            ..Default::default()
-        };
-        let mut info = BITMAPINFO { bmiHeader: header, ..Default::default() };
-        let screen = GetDC(None);
-        let rows =
-            GetDIBits(screen, bitmap, 0, side as u32, Some(pixels.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
-        ReleaseDC(None, screen);
+        let rows = copy_pixels(bitmap, side, side, &mut pixels);
         let _ = DeleteObject(bitmap.into());
         if rows != side {
             return None;

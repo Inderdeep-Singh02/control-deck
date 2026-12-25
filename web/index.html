@@ -182,6 +182,7 @@
   .player .does svg { width: 25px; height: 25px; }
   .player .does [data-does=play] { background: var(--on); color: var(--on-ink); }
   .player .does [data-does=shuffle], .player .does [data-does=repeat] { color: rgb(var(--tint) / 65%); }
+  .player .does [data-does=watch] { display: none; color: rgb(var(--tint) / 65%); }
   .player .does [aria-pressed=true] { color: var(--ink); box-shadow: inset 0 0 0 1.500px rgb(var(--tint) / 44%); }
   /* One key high: the cover, the song and Play. */
   .player .inside { grid-template: "art song does" minmax(0, 1fr) / auto minmax(0, 1fr) auto; column-gap: 11px; padding: 0 12px; }
@@ -219,6 +220,10 @@
     .player .seek { display: grid; }
     .player .song > .from { display: flex; }
     .player .does [data-does=shuffle], .player .does [data-does=repeat] { display: grid; }
+    /* A video has nothing to shuffle or repeat, but it can go on here. */
+    .player.movable .does [data-does=shuffle] { visibility: hidden; }
+    .player.movable .does [data-does=repeat] { display: none; }
+    .player.movable .does [data-does=watch] { display: grid; }
     .player .title { font-size: 17px; }
   }
   /* Just not enough for the names of the players. Those are on the Sound page too. */
@@ -277,18 +282,22 @@
   #sound .player { height: 184px; }
   /* fitOutputs picks the columns, so that every row is full. */
   #outputs { display: grid; gap: var(--gap); }
-  #outputs .key { height: 84px; padding: 4px 8px; }
-  #outputs .key span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; text-align: center; }
-  #outputs .key.side { height: 62px; flex-direction: row; justify-content: flex-start; gap: 11px; padding: 6px 14px; }
+  #outputs .key { height: auto; min-height: 84px; padding: 6px 8px; }
+  #outputs .key span { white-space: normal; line-height: 1.2; text-align: center; min-width: 0; }
+  #outputs .key b, #outputs .key small { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; font-weight: inherit; }
+  #outputs .key small { font-size: 11.500px; opacity: .8; }
+  #outputs .key small:not(:empty) { margin-top: 1px; }
+  #outputs .key.two b { -webkit-line-clamp: 1; }
+  #outputs .key.side { min-height: 62px; flex-direction: row; justify-content: flex-start; gap: 11px; padding: 6px 14px; }
   #outputs .key.side svg { flex: none; width: 27px; height: 27px; }
   #outputs .key.side span { font-size: 13.500px; text-align: left; }
   #calls { padding: 12px 16px; text-align: left; font-size: 14px; }
   #calls b { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-  #call { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px; text-align: left; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
-  #call:active { background: var(--bright); transform: scale(1.02); }
-  #call svg { width: 26px; height: 26px; justify-self: center; }
-  #call b { display: block; font-weight: 600; }
-  #call small { font-size: 13px; color: var(--soft); }
+  .wide { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px; text-align: left; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+  .wide:active { background: var(--bright); transform: scale(1.02); }
+  .wide svg { width: 26px; height: 26px; justify-self: center; }
+  .wide b { display: block; font-weight: 600; }
+  .wide small { font-size: 13px; color: var(--soft); }
   #call.live { background: var(--call); }
   #call.live small { color: #fff; }
   #mixer p { padding: 10px 0 12px 44px; font-size: 13px; color: var(--soft); }
@@ -356,7 +365,43 @@
 
   .typing nav { display: none; }  /* the phone's keyboard is up */
 
-  #toast { position: fixed; left: 14px; right: 14px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 84px); margin: auto; width: fit-content; max-width: 420px; padding: 11px 16px; border-radius: 14px; background: var(--toast); color: var(--toast-ink); font-size: 14px; box-shadow: 0 8px 24px #0006; }
+  /* ---- watching here what is on the laptop */
+  .sheet { position: fixed; inset: 0; z-index: 6; display: flex; flex-direction: column; padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+  .sheet .top { flex: none; display: flex; align-items: center; gap: 10px; min-height: 46px; }
+  .sheet .top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .round { flex: none; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border-radius: 22px; }
+  .round:active { background: rgb(var(--tint) / 22%); }
+  .round svg { width: 24px; height: 24px; }
+  #films { background: var(--wall, var(--page)); }
+  #films .top { font-size: 19px; }
+  #films > p { padding: 12px 2px; color: var(--soft); font-size: 14px; }
+  #list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; margin: 0 -6px; padding: 6px 6px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(150px, 15vw)), 1fr)); align-content: start; gap: 16px 12px; }
+  #list button { align-self: start; min-width: 0; padding: 0; text-align: left; border-radius: 12px; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+  #list button:active { transform: scale(1.03); }
+  #list .still { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; margin-bottom: 7px; border-radius: 12px; overflow: hidden; background: rgb(var(--tint) / 14%); color: var(--soft); }
+  #list .still svg { width: 30px; height: 30px; }
+  #list img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #list img:not([src]) { display: none; }
+  #list b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; font-size: 14px; line-height: 1.25; }
+  #list small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; font-size: 12.500px; color: var(--soft); }
+  #watch { z-index: 7; background: #000; color: #fff; --tint: 255 255 255; gap: 8px; }
+  #watch .screen { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; text-align: center; }
+  #watch :is(iframe, video) { width: 100%; height: 100%; border: 0; background: #000; object-fit: contain; }
+  #watch .screen p { max-width: 26em; padding: 0 16px; color: #ffffffc4; }
+  #watch .screen a { display: inline-block; margin-top: 14px; padding: 12px 20px; border-radius: 22px; background: #fff; color: #000; font-weight: 600; text-decoration: none; }
+  #return { flex: none; display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 0 18px; border-radius: 24px; background: #ffffff26; font-weight: 500; }
+  #return:active { background: #ffffff47; }
+  #return svg { width: 22px; height: 22px; }
+  /* On its side the picture gets all the height, and the buttons what is left beside it. */
+  @media (orientation: landscape) and (max-height: 520px) {
+    #watch { display: grid; grid-template: "screen close" auto "screen back" minmax(0, 1fr) / minmax(0, 1fr) 48px; padding-block: 0; gap: 0 8px; }
+    #watch .screen { grid-area: screen; }
+    #watch .top { grid-area: close; padding-top: 10px; }
+    #watch .top b, #return span { display: none; }
+    #return { grid-area: back; align-self: end; width: 48px; padding: 0; margin-bottom: max(14px, env(safe-area-inset-bottom)); }
+  }
+
+  #toast { z-index: 8; position: fixed; left: 14px; right: 14px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 84px); margin: auto; width: fit-content; max-width: 420px; padding: 11px 16px; border-radius: 14px; background: var(--toast); color: var(--toast-ink); font-size: 14px; box-shadow: 0 8px 24px #0006; }
 
   /* ---- narrow: small phones and the outside of folding ones */
   @media (max-width: 340px) {
@@ -377,8 +422,8 @@
     #sound .player { height: 172px; }
     nav { height: 54px; margin-top: 10px; }
     #open button { height: 36px; }
-    #outputs .key { height: 74px; }
-    #outputs .key.side { height: 54px; }
+    #outputs .key { min-height: 74px; }
+    #outputs .key.side { min-height: 54px; }
   }
 
   /* ---- a phone on its side: the tabs move to the edge, so the little height there is goes to the page */
@@ -397,11 +442,9 @@
     #deck .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 0 12px; }
     /* Long pages run on under the home bar, so they end at the edge of the screen. */
     #sound, #stats, #sessions { height: calc(100% + max(10px, env(safe-area-inset-bottom))); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
-    #sound:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr; align-items: start; }
-    #sound #mixer { grid-column: 2; grid-row: 1 / 6; }
-    #sound .player { height: 164px; }
-    #outputs .key { height: 74px; }
-    #outputs .key.side { height: 52px; }
+    #sound { --player: 164px; --output: 52px; --wide: 52px; }
+    #sound .wide { padding: 0 14px; gap: 8px; grid-template-columns: 28px minmax(0, 1fr); }
+    #sound .wide small { display: none; }
     #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; }
     #open button { height: 34px; }
     #stats:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
@@ -441,11 +484,12 @@
     .player .title { font-size: 19px; }
     .panel { padding: 8px 20px; }
     .level { height: 52px; gap: 14px; }
+    #sound { --player: 210px; --output: 72px; --wide: 72px; }
     #deck .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
     nav { width: min(100%, 480px); height: 66px; margin-top: 18px; border-radius: var(--bar, 33px) !important; }
     .tabs button { font-size: 12px; }
-    #outputs .key { height: 104px; }
-    #outputs .key.side { height: 72px; padding: 6px 14px; }
+    #outputs .key { min-height: 104px; }
+    #outputs .key.side { min-height: 72px; padding: 6px 14px; }
     #tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .tile { grid-template-rows: auto auto 48px; padding: 14px 18px 16px; }
     .tile svg { height: 40px; }
@@ -454,9 +498,29 @@
   }
   /* Wide enough for two columns. */
   @media (min-width: 900px) and (min-height: 521px) {
-    #sound:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr; align-items: start; }
-    #sound #mixer { grid-column: 2; grid-row: 1 / 6; }
     #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; }
+  }
+  /* Sound in two columns, both as high as the screen: what is there takes all the room there is. */
+  @media (orientation: landscape) and (max-height: 520px), (min-width: 900px) and (min-height: 521px) {
+    #sound:not([hidden]) {
+      display: grid; row-gap: 0; column-gap: var(--gap); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+      grid-template-areas: "player player mixer" "outputs outputs mixer" "calls calls mixer" "call films mixer";
+      grid-template-rows: minmax(var(--player), 1fr) auto auto auto;
+    }
+    #sound:has(> .player[hidden]):not([hidden]) {
+      grid-template-areas: "outputs outputs mixer" "calls calls mixer" "call films mixer";
+      grid-template-rows: minmax(min-content, var(--rows, 1fr)) auto minmax(var(--wide), 1fr);
+    }
+    #sound .player { grid-area: player; height: auto; }
+    #sound #outputs { grid-area: outputs; grid-auto-rows: minmax(var(--output), 1fr); }
+    #sound #outputs .key { min-height: 0; }
+    #sound #calls { grid-area: calls; }
+    #sound #call { grid-area: call; min-height: var(--wide); }
+    #sound #open-films { grid-area: films; min-height: var(--wide); }
+    #sound > :is(.player, #outputs, #calls) { margin-bottom: var(--gap); }
+    #sound #mixer { grid-area: mixer; display: flex; flex-direction: column; }
+    #mixer > .level { flex: 1 0 auto; }
+    #mixer > p { flex: 1 0 auto; display: grid; align-content: center; }
   }
 
   /* ---- themes. All but Glass are flat, which is also less work for the phone. themes.rs has their colours for the laptop's window. */
@@ -494,7 +558,7 @@
     --on: #63e694; --on-ink: #04120a; --fill: #63e694; --knob: #63e694; --pick: #63e694; --pick-ink: #04120a; --sign: #63e694;
     --toast: #63e694; --toast-ink: #04120a; --busy: #6fd0ff; --haze: .1; --bar: 7px; --tab-round: 4px; --chip: 5px; --tap: 5px; --pad: 5px;
   }
-  [data-theme=terminal] :is(.keys .key, #outputs .key:not(.on), #call:not(.live), .row button, #open button) > svg { color: var(--sign); }
+  [data-theme=terminal] :is(.keys .key, #outputs .key:not(.on), .wide:not(.live), .row button, #open button) > svg { color: var(--sign); }
   [data-theme=terminal] .slider .lens { width: 14px; border-radius: 2px; left: calc(var(--at, 0) * (100% - 14px)); }
   [data-theme=terminal] .session.done i { background: #51695b; }
   [data-theme=terminal] #name::before { content: '> '; color: var(--sign); }
@@ -518,7 +582,7 @@
   [data-theme=keyboard] #pad.touched { background: #b3ab9c; }
   [data-theme=keyboard] .key.on { box-shadow: 0 4px 0 #a5400c, 0 7px 10px #3a2f1a38; }
   [data-theme=keyboard] :is(.key.off, .key.live, #call.live) { box-shadow: 0 4px 0 #0006, 0 7px 10px #3a2f1a38; }
-  [data-theme=keyboard] :is(.key, .row button, #open button, #call):active { transform: translateY(3px); box-shadow: 0 1px 0 #9f9889, 0 2px 3px #3a2f1a4d; }
+  [data-theme=keyboard] :is(.key, .row button, #open button, .wide):active { transform: translateY(3px); box-shadow: 0 1px 0 #9f9889, 0 2px 3px #3a2f1a4d; }
   [data-theme=keyboard] .key span, [data-theme=keyboard] .row button { font-weight: 600; }
 
   /* The sky just after the sun has gone. */
@@ -538,7 +602,7 @@
   }
   @media (min-width: 600px) and (min-height: 521px) { #wall { --top: max(20px, env(safe-area-inset-top)); } }
   @media (prefers-reduced-transparency: reduce) { .glass, .slider .lens { background-color: #2a3440; -webkit-backdrop-filter: none; backdrop-filter: none; } [data-theme=glass] #wall { background: #0b0e13; } }
-  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01s !important; } .key:active, #call:active { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01s !important; } .key:active, .wide:active, #list button:active { transform: none; } }
 </style>
 </head>
 <body class="offline">
@@ -556,9 +620,13 @@
   <section id="sound" role="tabpanel" aria-label="Sound" hidden>
     <div id="outputs" role="radiogroup" aria-label="Sound output"></div>
     <button id="calls" class="glass" hidden></button>
-    <button id="call" class="glass" aria-pressed="false">
+    <button id="call" class="glass wide" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h3l1.700 4.500-2.200 1.600a12 12 0 0 0 6.400 6.400l1.600-2.200L21 15v3a3 3 0 0 1-3.300 3A16.500 16.500 0 0 1 3 6.300 3 3 0 0 1 6 3z"/></svg>
       <span><b></b><small></small></span>
+    </button>
+    <button id="open-films" class="glass wide">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>
+      <span><b>Videos</b><small>Watch the laptop's videos here</small></span>
     </button>
     <div class="panel glass" id="mixer" aria-label="Volume mixer"><p>Apps appear here while they have sound open.</p></div>
   </section>
@@ -602,6 +670,16 @@
     <path class="meet" d="M62 29.500h19a15 15 0 0 1 15 15V66H77a15 15 0 0 1-15-15z"/></svg>
   <span role="status"></span>
 </div>
+<div id="films" class="sheet" role="dialog" aria-modal="true" aria-label="Videos" hidden>
+  <div class="top"><b>Videos</b><button class="round" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <p></p>
+  <div id="list"></div>
+</div>
+<div id="watch" class="sheet" role="dialog" aria-modal="true" aria-label="Video" hidden>
+  <div class="top"><b></b><button class="round" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <div class="screen"></div>
+  <button id="return" aria-label="Go on with it on the laptop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="2"/><path d="M3 19h18"/></svg><span>Back to the laptop</span></button>
+</div>
 <div id="toast" role="alert" hidden></div>
 
 <script>
@@ -635,7 +713,10 @@ function connect() {
     else if (message.t === 'stats') showStats(message);
     else if (message.t === 'state') showState(message);
     else if (message.t === 'done') flash(message.id);
-    else if (message.t === 'error') toast(message.text);
+    else if (message.t === 'watch') watchYouTube(message);
+    else if (message.t === 'videos') listVideos(message.all);
+    else if (message.t === 'note') toast(message.text);
+    else if (message.t === 'error') { toast(message.text); if (watching?.waits) stopWatching(); }
   };
   mine.onclose = () => { setOnline(false); retry = setTimeout(connect, 1500); };
 }
@@ -900,10 +981,15 @@ function fillRows(box, narrowest) {
     one.style.gridColumn = `span ${columns / inRow}`;
     one.classList.toggle('side', (wide - gap * (inRow - 1)) / inRow >= 146);
   });
+  return rows;
 }
 
 // ------------------------------------------------------------------ sound
-const fitOutputs = () => fillRows($('outputs'), 104);
+function fitOutputs() {
+  // With the whole height to themselves they are better wide than tall.
+  const alone = !state.music?.length && getComputedStyle($('sound')).display === 'grid';
+  $('sound').style.setProperty('--rows', `${fillRows($('outputs'), alone ? 150 : 98) || 1}fr`);
+}
 new ResizeObserver(fitOutputs).observe($('outputs'));
 
 let outputsShown = '';
@@ -916,8 +1002,12 @@ function showOutputs(outputs, callsElsewhere) {
     key.className = `key glass${output.active ? ' on' : ''}`;
     key.setAttribute('role', 'radio');
     key.setAttribute('aria-checked', output.active);
-    key.innerHTML = `${icon(output.kind)}<span></span>`;
-    key.querySelector('span').textContent = output.name;
+    key.innerHTML = `${icon(output.kind)}<span><b></b><small></small></span>`;
+    // "Speakers (Realtek(R) Audio)": what it is, and below that whose.
+    const [, what, whose] = output.name.match(/^(.+?) \((.+)\)$/) || [];
+    key.querySelector('b').textContent = what || output.name;
+    key.querySelector('small').textContent = whose || '';
+    key.classList.toggle('two', !!whose);
     key.onclick = () => send({ t: 'output', id: output.id });
     return key;
   }));
@@ -1052,6 +1142,12 @@ function softened(image) {
   return `url(${image.toDataURL()})`;
 }
 
+function positionOf(song) {
+  const { position = 0, at, playing, speed = 1, length } = song || {};
+  const now = playing && at ? position + (Date.now() + skew - at) * speed : position;
+  return Math.max(0, Math.min(length || Infinity, now));
+}
+
 class Player {
   constructor(kind) {
     this.element = document.createElement('div');
@@ -1061,7 +1157,7 @@ class Player {
       <div class="song"><div class="from"></div><b class="title"></b><span class="artist"></span></div>
       <div class="seek"><span></span><div class="slider" role="slider" tabindex="0" aria-label="Position in the song" aria-valuemin="0">
         <div class="track"><i></i></div><div class="lens"></div></div><span></span></div>
-      <div class="does">${button('shuffle', 'Shuffle', 'shuffle')}${button('previous', 'Previous', 'previous')}${button('play', 'Play', 'play')}${button('next', 'Next', 'next')}${button('repeat', 'Repeat', 'repeat')}</div></div>`;
+      <div class="does">${button('shuffle', 'Shuffle', 'shuffle')}${button('previous', 'Previous', 'previous')}${button('play', 'Play', 'play')}${button('next', 'Next', 'next')}${button('repeat', 'Repeat', 'repeat')}${button('watch', 'Watch here', 'phone')}</div></div>`;
     this.part = name => this.element.querySelector(name);
     for (const does of this.element.querySelectorAll('[data-does]')) does.onclick = () => this.act(does.dataset.does);
     const slider = this.part('.slider');
@@ -1093,15 +1189,12 @@ class Player {
     this.expect({ position: to, at: Date.now() + skew });
   }
   act(does) {
+    if (does === 'watch') return this.song && watchPlayer(this.song);
     if (!this.song) return does === 'play' && send({ t: 'key', k: 'playpause' });
     if (send({ t: 'music', id: this.song.id, do: does }) && does === 'play')
       this.expect({ playing: !this.song.playing, position: this.position(), at: Date.now() + skew });
   }
-  position() {
-    const { position = 0, at, playing, speed = 1, length } = this.song || {};
-    const now = playing && at ? position + (Date.now() + skew - at) * speed : position;
-    return Math.max(0, Math.min(length || Infinity, now));
-  }
+  position() { return positionOf(this.song); }
   show() {
     const players = state.music || [];
     if (!players.some(player => player.id === chosen)) chosen = null;
@@ -1109,7 +1202,8 @@ class Player {
     if (this.hope && song && (Date.now() > this.hope.until || this.hope.id !== song.id || this.hope.title !== song.title)) this.hope = null;
     if (this.hope && song) song = { ...song, ...this.hope };
     this.song = song;
-    if (this.element.classList.contains('fixed')) this.element.hidden = !song;
+    if (this.element.classList.contains('fixed') && this.element.hidden !== !song) { this.element.hidden = !song; fitOutputs(); }
+    this.element.classList.toggle('movable', !!song?.movable && song.shuffle == null);
     // A Mac only says whether something plays, not what.
     const title = !song ? 'Nothing is playing' : song.title || song.app || (song.playing ? 'Playing' : 'Paused');
     this.part('.title').textContent = title;
@@ -1185,6 +1279,141 @@ setInterval(() => {
 const fixed = [new Player('fixed'), new Level('volume', 'Main volume', 'sound', muteAll)];
 $('sound').prepend(fixed[0].element);
 $('mixer').prepend(fixed[1].element);
+
+// ------------------------------------------------------------ watching here
+// What is on: { id: the laptop's player, video, title, at, began, waits: not here yet }. Times in ms.
+let watching = null;
+const YOUTUBE = 'https://www.youtube-nocookie.com';
+
+function openWatch(what) {
+  watching = what;
+  $('watch').hidden = false;
+  $('watch').querySelector('.top b').textContent = what.title || '';
+  $('return').hidden = !what.id || !!what.waits;
+  $('watch').querySelector('.round').focus();
+}
+function screenSays(text, more = '') {
+  const says = document.createElement('p');
+  says.append(text, more && document.createElement('br'), more);
+  $('watch').querySelector('.screen').replaceChildren(says);
+}
+
+function watchPlayer(song) {
+  if (!send({ t: 'watch', id: song.id })) return;
+  openWatch({ id: song.id, title: song.title, waits: true });
+  screenSays('Getting the video…');
+}
+function watchYouTube({ id, video, title, at }) {
+  if (!watching?.waits) return;  // closed again meanwhile
+  openWatch({ id, video, title, at: at || 0, live: at == null });
+  const frame = document.createElement('iframe'), start = Math.floor((at || 0) / 1000);
+  frame.title = title;
+  frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+  frame.allowFullscreen = true;
+  // YouTube plays nothing without knowing who shows it. It only learns the address before the first slash.
+  frame.referrerPolicy = 'strict-origin';
+  frame.src = `${YOUTUBE}/embed/${video}?autoplay=1&playsinline=1&rel=0&enablejsapi=1&start=${start}&origin=${encodeURIComponent(location.origin)}`;
+  frame.onload = () => {
+    let left = 20;
+    // Once it is ready, this makes it say where it is.
+    const ask = setInterval(() => {
+      if (!left-- || watching?.heard || !frame.isConnected) return clearInterval(ask);
+      frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YOUTUBE);
+    }, 300);
+  };
+  $('watch').querySelector('.screen').replaceChildren(frame);
+}
+addEventListener('message', event => {
+  if (event.origin !== YOUTUBE || !watching?.video || event.source !== $('watch').querySelector('iframe')?.contentWindow) return;
+  let said;
+  try { said = JSON.parse(event.data); } catch { return; }
+  // Browsers that let it start right after a tap on this page; Apple's want one on the video itself.
+  if (!watching.heard && !/Apple/.test(navigator.vendor))
+    event.source.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), YOUTUBE);
+  watching.heard = true;
+  if (said.event === 'onError') {
+    const link = document.createElement('a');
+    link.href = `https://www.youtube.com/watch?v=${watching.video}&t=${Math.floor(watching.at / 1000)}s`;
+    link.target = '_blank'; link.rel = 'noreferrer'; link.textContent = 'Open in YouTube';
+    screenSays('This video only plays on YouTube itself.', link);
+  } else if (said.info?.currentTime > 0) watching.at = said.info.currentTime * 1000;
+});
+
+function watchFile(film) {
+  // If the laptop is playing this very file, go on from there.
+  const same = (state.music || []).find(player => player.title && [film.name, film.name.toLowerCase()].includes(player.title.replace(/\.\w{2,4}$/, '')));
+  const at = same ? positionOf(same) : 0, video = document.createElement('video');
+  openWatch({ id: same?.id, title: film.name, at });
+  Object.assign(video, { controls: true, autoplay: true, playsInline: true, src: `video/${film.id}` });
+  video.setAttribute('playsinline', '');
+  video.onloadedmetadata = () => { if (at) video.currentTime = at / 1000; };
+  video.ontimeupdate = () => { if (watching) watching.at = video.currentTime * 1000; };
+  video.onerror = () => {
+    if (!video.isConnected) return;
+    if (video.error?.code === MediaError.MEDIA_ERR_NETWORK) screenSays('The connection to the laptop was lost.');
+    else screenSays("This video can't be played here.", "The browser doesn't know its format.");
+  };
+  $('watch').querySelector('.screen').replaceChildren(video);
+  video.play()?.catch(() => {});  // then it waits for a tap
+  if (same?.playing) send({ t: 'music', id: same.id, do: 'play' });
+}
+
+function stopWatching() {
+  const video = $('watch').querySelector('video');
+  if (video) { video.onerror = null; video.pause(); video.removeAttribute('src'); video.load(); }  // or it keeps loading
+  $('watch').querySelector('.screen').replaceChildren();
+  $('watch').hidden = true;
+  watching = null;
+  nextStill();
+}
+$('watch').querySelector('.round').onclick = stopWatching;
+$('return').onclick = () => {
+  if (!send({ t: 'back', id: watching.id, at: Math.round(watching.at || 0) })) return;
+  stopWatching();
+};
+
+const filmsSay = text => { $('films').querySelector('p').textContent = text; $('films').querySelector('p').hidden = !text; };
+$('open-films').onclick = () => {
+  if (!send({ t: 'videos' })) return;
+  $('films').hidden = false;
+  if (!$('list').children.length) filmsSay('Looking for videos…');
+  $('films').querySelector('.round').focus();
+};
+$('films').querySelector('.round').onclick = () => $('films').hidden = true;
+// Two stills at a time, and only of what is on screen: browsers keep few connections, and a video needs one.
+let wanted = [], coming = 0;
+const nextStill = () => {
+  while (coming < 2 && wanted.length && !watching) {
+    const still = wanted.shift();
+    coming++;
+    still.onload = still.onerror = event => { coming--; if (event.type === 'error') still.remove(); nextStill(); };
+    still.src = still.dataset.from;
+  }
+};
+const inSight = new IntersectionObserver(all => {
+  for (const { target, isIntersecting } of all) if (isIntersecting) { inSight.unobserve(target); wanted.push(target.querySelector('img')); }
+  nextStill();
+}, { root: $('list'), rootMargin: '200px' });
+
+function listVideos(all) {
+  inSight.disconnect(); wanted = [];
+  filmsSay(all.length ? '' : 'No videos in the Videos, Downloads and Desktop folders.');
+  $('list').replaceChildren(...all.map(film => {
+    const button = document.createElement('button'), still = new Image(), [number, unit] = size(film.size);
+    button.innerHTML = `<span class="still">${icon('play')}</span><b></b><small></small>`;
+    button.querySelector('b').textContent = film.name;
+    button.querySelector('small').textContent = `${film.place} · ${number} ${unit}`;
+    still.alt = ''; still.dataset.from = `video/${film.id}.jpg`;
+    button.querySelector('.still').append(still);
+    inSight.observe(button);
+    button.onclick = () => watchFile(film);
+    return button;
+  }));
+}
+addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if (watching) stopWatching(); else $('films').hidden = true;
+});
 
 // ------------------------------------------------------------ coding sessions
 const ago = ms => {
