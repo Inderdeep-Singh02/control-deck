@@ -613,6 +613,19 @@ impl Window {
                 self.editor = Some((Editor::new(ui.ctx(), self.lively, view), ui.ctx().content_rect().size()));
                 resize(ui.ctx(), editor::WINDOW);
             }
+            if let Some(on) = now.claude {
+                let (colour, about) = match &now.claude_problem {
+                    Some(problem) => (AMBER, problem.as_str()),
+                    None => (MUTED, "What Claude Code asks also shows up on your phone or tablet, with Allow and Deny. This adds a hook to Claude Code's settings."),
+                };
+                let name = |ui: &mut Ui| drop(ui.label("Answer Claude from the deck").on_hover_text(about));
+                row(ui, "comment", colour, name, |ui| {
+                    if switch(ui, on, "Answer Claude from the deck") {
+                        wish(Wish::AnswerClaude(!on));
+                    }
+                });
+                ui.separator();
+            }
             row(ui, "power", MUTED, |ui| drop(ui.label(host::START_BY_ITSELF)), |ui| {
                 if switch(ui, now.starts_by_itself, host::START_BY_ITSELF) {
                     wish(Wish::StartByItself(!now.starts_by_itself));

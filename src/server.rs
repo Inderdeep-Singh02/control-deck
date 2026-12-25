@@ -22,12 +22,12 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::serve::{IncomingStream, Listener};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
@@ -40,7 +40,7 @@ use crate::sessions::Places;
 use crate::themes::THEMES;
 use crate::videos::{self, Video};
 use crate::worker::Worker;
-use crate::{controls, firewall, here, host, media, open_apps, pc, sound, stats, wallpaper};
+use crate::{answers, controls, firewall, here, host, media, open_apps, pc, sound, stats, wallpaper};
 
 /// The page with its icons put in.
 static PAGE: LazyLock<String> = LazyLock::new(|| {
@@ -76,17 +76,23 @@ pub struct Deck {
     films: Worker,
     /// Where coding tools keep their notes.
     coding: Arc<Places>,
+    /// Whether Claude Code asks us too.
+    claude: answers::Settings,
     now: Mutex<Now>,
     /// A second tap on Call waits for the first to finish.
     call_turn: tokio::sync::Mutex<()>,
     /// Where phones can reach us: (address, network ID).
     sites: tokio::sync::Mutex<HashMap<(Ipv4Addr, String), Site>>,
     look_again: Notify,
-    next_phone: AtomicU64,
+    /// Numbers for phones and questions. They start from the time, so that a phone that still shows a question
+    /// from before a restart can never answer another one with it.
+    next: AtomicU64,
 }
 
 struct Now {
     phones: HashMap<u64, Phone>,
+    /// What Claude Code asked and nobody has answered yet, the newest last.
+    questions: Vec<Question>,
     /// What phones were last told.
     state: Value,
     deck: buttons::Deck,
@@ -114,12 +120,23 @@ struct Now {
     firewall: Option<(Instant, bool)>,
     /// Why the deck can't run at all.
     problem: Option<String>,
+    /// Why Claude Code's settings could not be changed.
+    claude_problem: Option<String>,
 }
 
 struct Phone {
     out: mpsc::Sender<Message>,
     stats: bool,
     holding: bool,
+}
+
+struct Question {
+    id: u64,
+    /// As Claude Code asked it.
+    asked: Value,
+    /// As phones show it.
+    card: Value,
+    answer: oneshot::Sender<Value>,
 }
 
 #[derive(Clone, Default)]
@@ -179,8 +196,10 @@ impl Deck {
             meter: Worker::start("meter", pc::prepare_thread),
             films: Worker::start("films", pc::prepare_thread),
             coding: Arc::new(Places::usual()),
+            claude: answers::Settings::usual(port),
             now: Mutex::new(Now {
                 phones: HashMap::new(),
+                questions: Vec::new(),
                 state: Value::Null,
                 deck: buttons::Deck::default(),
                 deck_problem: None,
@@ -199,11 +218,12 @@ impl Deck {
                 blocked: false,
                 firewall: None,
                 problem: None,
+                claude_problem: None,
             }),
             call_turn: Default::default(),
             sites: Default::default(),
             look_again: Notify::new(),
-            next_phone: AtomicU64::new(1),
+            next: AtomicU64::new(since_1970()),
             home,
         };
         if deck.deck_file().exists() {
@@ -411,6 +431,87 @@ impl Deck {
         }
     }
 
+    // ---------------------------------------------------------------- Claude Code
+
+    pub fn answer_claude(&self, on: bool) {
+        let done = self.claude.set(on);
+        log(match &done {
+            Ok(()) if on => "Claude Code asks phones too from now on",
+            Ok(()) => "Claude Code no longer asks phones",
+            Err(problem) => problem,
+        });
+        self.now().claude_problem = done.err();
+    }
+
+    fn questions_message(&self) -> Value {
+        json!({"t": "questions", "all": self.now().questions.iter().map(|question| &question.card).collect::<Vec<_>>()})
+    }
+
+    /// Shows a question on every phone until one of them answers. It also ends when Claude Code hangs up,
+    /// which it does the moment someone answers on the laptop.
+    async fn ask(self: Arc<Self>, asked: Value) -> Option<Value> {
+        let mut card = answers::card(&asked)?;
+        let text = |name: &str| asked[name].as_str().unwrap_or_default().to_string();
+        let (session, folder, coding) = (text("session_id"), text("cwd"), self.coding.clone());
+        let who = {
+            let session = session.clone();
+            self.laptop.run(move || Ok(coding.who_asks(&session, &folder))).await.ok()??
+        };
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        card["id"] = json!(id);
+        for part in ["session", "name", "folder"] {
+            card[part] = who[part].clone();
+        }
+        let (answer, answered) = oneshot::channel();
+        self.now().questions.push(Question { id, asked, card, answer });
+        let _ends = Ends { deck: self.clone(), id };
+        self.broadcast(&self.questions_message(), false);
+        tokio::select! {
+            answer = answered => answer.ok(),
+            () = self.nobody_is_there(session) => None,
+        }
+    }
+
+    /// Something that runs by itself asks nobody on the laptop. Without a phone it must not be held up.
+    async fn nobody_is_there(&self, session: String) {
+        sleep(Duration::from_secs(2)).await; // it takes a moment to note that it waits
+        loop {
+            if self.now().phones.is_empty() {
+                let (coding, session) = (self.coding.clone(), session.clone());
+                if !self.laptop.run(move || Ok(coding.is_waiting(&session))).await.unwrap_or(false) {
+                    return;
+                }
+            }
+            sleep(Duration::from_secs(5)).await;
+        }
+    }
+
+    /// None if the answer makes no sense.
+    fn answer(&self, phone: u64, id: u64, answer: &Value) -> Option<()> {
+        let question = {
+            let mut now = self.now();
+            let Some(index) = now.questions.iter().position(|question| question.id == id) else {
+                drop(now);
+                self.tell(phone, &json!({"t": "note", "text": "That was already answered."}));
+                return Some(());
+            };
+            let reply = answers::reply(&now.questions[index].asked, answer)?;
+            (now.questions.remove(index), reply)
+        };
+        let (question, reply) = question;
+        if question.answer.send(reply).is_err() {
+            self.tell(phone, &json!({"t": "note", "text": "That was already answered."}));
+        } else {
+            log(match answer["yes"].as_bool() {
+                Some(true) => "Claude Code asked, and a phone said yes",
+                Some(false) => "Claude Code asked, and a phone said no",
+                None => "Claude Code had a question, and a phone answered it",
+            });
+        }
+        self.broadcast(&self.questions_message(), false);
+        Some(())
+    }
+
     // ------------------------------------------------------------------- networks
 
     /// Listens on approved networks only, and stops the moment the laptop is on a different one.
@@ -540,6 +641,8 @@ impl Deck {
             rooms: now.rooms,
             own_pages: now.own_pages.clone(),
             theme: now.deck.theme.into(),
+            claude: self.claude.is_on(),
+            claude_problem: now.claude_problem.clone(),
         }
     }
 
@@ -807,6 +910,7 @@ impl Deck {
                 let pid = id.parse().ok().filter(|_| known)?;
                 self.start(phone, async move { deck.show_session(phone, pid).await });
             }
+            "answer" => return self.answer(phone, message["id"].as_u64()?, &message),
             "watch" => {
                 let player = text("id")?;
                 self.start(phone, async move { deck.hand_over(phone, player).await });
@@ -876,9 +980,10 @@ impl Deck {
                 return;
             }
         }
-        let id = self.next_phone.fetch_add(1, Ordering::Relaxed);
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (out, mut outgoing) = mpsc::channel(64);
         self.now().phones.insert(id, Phone { out, stats: false, holding: false });
+        self.tell(id, &self.questions_message());
         log(format!("phone connected from {from}"));
         let mut asking = tokio::time::interval(Duration::from_secs(10));
         let mut heard = Instant::now();
@@ -919,11 +1024,35 @@ impl Deck {
     }
 }
 
+/// Takes a question off every phone, however it ended.
+struct Ends {
+    deck: Arc<Deck>,
+    id: u64,
+}
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        let before = {
+            let mut now = self.deck.now();
+            let before = now.questions.len();
+            now.questions.retain(|question| question.id != self.id);
+            before != now.questions.len()
+        };
+        if before {
+            self.deck.broadcast(&self.deck.questions_message(), false);
+        }
+    }
+}
+
 /// With the laptop's own time, so a phone whose clock is off still knows how far a song is.
 fn stamped(mut state: Value) -> Value {
-    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-    state["now"] = json!(since.as_millis() as u64);
+    state["now"] = json!(since_1970());
     state
+}
+
+/// In milliseconds.
+fn since_1970() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
 /// Calls and sound to the headphones, mic on. Returns what to put back, and anything worth saying.
@@ -984,6 +1113,7 @@ impl Deck {
     fn router(self: Arc<Self>) -> Router {
         Router::new()
             .route("/", get(front_page))
+            .route("/claude", post(claude_asks))
             .route("/{key}/", get(deck_page))
             .route("/{key}/ws", get(connect))
             .route("/{key}/icon.png", get(home_icon))
@@ -1005,6 +1135,18 @@ async fn front_page(State(deck): Shared) -> Response {
         deck.name
     );
     (PAGE_HEADERS, text).into_response()
+}
+
+/// Claude Code on this laptop, before it uses a tool it needs a yes for. Nothing back means that we have no answer.
+async fn claude_asks(State(deck): Shared, ConnectInfo(peer): ConnectInfo<Peer>, asked: HeaderMap, body: Bytes) -> Answer {
+    let is_json = asked.get(header::CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
+    // Nobody else on the network, and no website that is open on the laptop.
+    if !peer.0.is_loopback() || asked.contains_key(header::ORIGIN) || !is_json {
+        return Err(not_found());
+    }
+    let question = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
+    let answer = deck.ask(question).await.map(|answer| answer.to_string()).unwrap_or_default();
+    Ok(([(header::CONTENT_TYPE, "application/json")], answer).into_response())
 }
 
 async fn deck_page(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {
@@ -1338,6 +1480,67 @@ mod tests {
         assert!(is_cut(&mut connected).await);
         assert!(ask(HOME, &deck, &page, "").await.is_none());
         assert!(!Approved::open(&file).has(&network("home", HOME)));
+        done(deck);
+    }
+
+    #[tokio::test]
+    async fn claude_code_waits_for_a_phone() {
+        let deck = deck(18776);
+        let site = Site::open(deck.clone(), Ipv4Addr::LOCALHOST).await.unwrap();
+        let question = json!({
+            "hook_event_name": "PermissionRequest", "session_id": "none", "cwd": "/home/me/shop",
+            "tool_name": "Bash", "tool_input": {"command": "ls"},
+        });
+        let send = async |more: &str| {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, deck.port)).await.unwrap();
+            let text = question.to_string();
+            let request = format!("POST /claude HTTP/1.1\r\nHost: deck\r\nContent-Length: {}\r\n{more}\r\n{text}", text.len());
+            stream.write_all(request.as_bytes()).await.unwrap();
+            stream
+        };
+        let heard = async |mut stream: TcpStream| {
+            let mut answer = vec![0; 4096];
+            let length = timeout(Duration::from_secs(9), stream.read(&mut answer)).await.unwrap().unwrap();
+            String::from_utf8_lossy(&answer[..length]).into_owned()
+        };
+        let until = async |many: usize| {
+            for _ in 0..100 {
+                if deck.now().questions.len() == many {
+                    return;
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+            panic!("still not {many} questions");
+        };
+        // Websites that are open on the laptop can't ask anything.
+        let json = "Content-Type: application/json\r\n";
+        for wrong in ["Content-Type: text/plain\r\n", &format!("{json}Origin: https://example.com\r\n")] {
+            assert!(heard(send(wrong).await).await.starts_with("HTTP/1.1 404"));
+        }
+        let (out, mut told) = mpsc::channel(64);
+        deck.now().phones.insert(7, Phone { out, stats: false, holding: false });
+        let asking = send(json).await;
+        until(1).await;
+        let Some(Message::Text(news)) = told.recv().await else { panic!("the phone was not told") };
+        let news: Value = serde_json::from_str(&news).unwrap();
+        assert_eq!((&news["all"][0]["name"], &news["all"][0]["title"]), (&json!("shop"), &json!("Run this?")));
+        let id = news["all"][0]["id"].as_u64().unwrap();
+        assert!(deck.answer(7, id, &json!({"yes": "maybe"})).is_none() && deck.now().questions.len() == 1);
+        deck.answer(7, id, &json!({"yes": false})).unwrap();
+        let answer = heard(asking).await;
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains(r#""behavior":"deny""#), "{answer}");
+        until(0).await;
+        // Answered on the laptop: Claude Code hangs up, and the question leaves the phone.
+        let asking = send(json).await;
+        until(1).await;
+        drop(asking);
+        until(0).await;
+        deck.answer(7, id, &json!({"yes": true})).unwrap(); // too late, which is no mistake
+        // Something that runs by itself is not held up while there is no phone.
+        deck.now().phones.clear();
+        let answer = heard(send(json).await).await;
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("content-length: 0"), "{answer}");
+        site.close().await;
         done(deck);
     }
 

@@ -77,6 +77,27 @@ impl Places {
         fits.then(|| format!("claude://code/continue?session={id}"))
     }
 
+    /// The note of the session that calls itself this.
+    fn note(&self, session: &str) -> Option<Value> {
+        self.notes().find(|note| note["sessionId"] == session)
+    }
+
+    /// What a session is called and where it works, for a question it asks. None for the helpers nobody sits at.
+    pub fn who_asks(&self, session: &str, folder_path: &str) -> Option<Value> {
+        let note = self.note(session).unwrap_or_else(|| json!({"cwd": folder_path}));
+        if is_helper(&note) {
+            return None;
+        }
+        let folder = folder(&note);
+        let name = note["name"].as_str().filter(|name| !name.is_empty()).unwrap_or(&folder);
+        Some(json!({"session": note["pid"].as_u64().map(|pid| pid.to_string()), "name": name, "folder": folder}))
+    }
+
+    /// Whether a session also shows its question on the laptop.
+    pub fn is_waiting(&self, session: &str) -> bool {
+        self.note(session).is_some_and(|note| note["status"] == "waiting")
+    }
+
     /// Those that still run something. Looks right away when another session ends its turn.
     fn busy(&self, done: Vec<u32>) -> Vec<u32> {
         if done.is_empty() {
@@ -93,11 +114,15 @@ impl Places {
         }
     }
 
-    fn claude(&self) -> Vec<Value> {
+    fn notes(&self) -> impl Iterator<Item = Value> {
         let files = fs::read_dir(&self.claude).into_iter().flatten().flatten().map(|file| file.path());
         // The folder also holds keys, which are none of our business.
         let files = files.filter(|path| path.extension().is_some_and(|kind| kind == "json"));
-        files.filter_map(|path| claude_session(&serde_json::from_slice(&fs::read(path).ok()?).ok()?)).collect()
+        files.filter_map(|path| serde_json::from_slice(&fs::read(path).ok()?).ok())
+    }
+
+    fn claude(&self) -> Vec<Value> {
+        self.notes().filter_map(|note| claude_session(&note)).collect()
     }
 
     fn codex(&self) -> Vec<Value> {
@@ -167,10 +192,15 @@ fn folder(session: &Value) -> String {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string()
 }
 
+/// One that takes notes on the real sessions, over and over.
+fn is_helper(note: &Value) -> bool {
+    place(note).contains("/.claude-mem/")
+}
+
 /// None for one that ended, and for one that was opened but never given anything to do.
 fn claude_session(note: &Value) -> Option<Value> {
-    if place(note).contains("/.claude-mem/") {
-        return None; // a helper that takes notes on the real ones, over and over
+    if is_helper(note) {
+        return None;
     }
     let pid = note["pid"].as_u64()? as u32;
     let started = note["procStart"].as_str().and_then(|start| start.parse().ok());

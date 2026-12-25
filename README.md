@@ -25,7 +25,7 @@ A Mac version is on its way. See [On a Mac](#on-a-mac).
 | --- | --- |
 | **Deck** | Your buttons and cards. Swipe for more pages. The row below shows other open apps: tap one to bring it to the front. |
 | **Sound** | What's playing, headphones or speakers, each app's volume, ready for a call with one tap, and your videos. |
-| **Sessions** | Which Claude Code and Codex sessions wait for you, work or are done. |
+| **Sessions** | Which Claude Code and Codex sessions wait for you, work or are done. Answer Claude right there. |
 | **Stats** | Processor, memory, graphics, disk, network and the busiest apps, live. |
 | **Trackpad** | Move the mouse, scroll, drag and type from your phone. |
 
@@ -116,6 +116,22 @@ on the laptop: in the Claude app the session itself, otherwise its terminal.
 | **Your turn** | It finished and nothing is running. It can't tell whether the whole job is done. |
 
 Codex doesn't say when it is waiting, so its sessions are only working or your turn.
+
+### Answer Claude from the deck
+
+Turn on **Answer Claude from the deck** in Sidelap's window. From then on, whatever Claude Code asks also shows up on the
+**Sessions** page:
+
+- **A permission:** the whole command or change, with Allow and Deny. Allow counts for this one time.
+- **A question:** its options, or your own words.
+- **A plan:** go ahead, or say what should change.
+
+The laptop asks at the same time, and the first answer counts. Something too long to read on a phone can only be allowed
+on the laptop.
+
+The switch adds one [hook](https://code.claude.com/docs/en/hooks#permissionrequest) to Claude Code's `settings.json` and
+changes nothing else in it. Turning it off takes the hook out again. While Sidelap is closed, Claude Code asks on the
+laptop as usual.
 
 ## The Sound page
 
@@ -231,7 +247,7 @@ and reopen the deck. If your phone has Reduce Transparency on, the glass becomes
 - **Anyone with your deck link on an approved network can control the laptop.** For a new link, quit the app, delete `data\key.txt`, open the app and scan the new code.
 - The connection is not encrypted, which is why networks need approval. In public, use your hotspot or the cable.
 - If you open the deck on your phone on a shared Wi-Fi, someone there could still see the link. It won't work for them there, but make a new link if you're worried.
-- The names of songs, videos and coding sessions go to your phone and nowhere else.
+- The names of songs, videos and coding sessions, and what Claude asks, go to your phone and nowhere else.
 - A phone with your link can watch the videos in the **Videos** list. It can't open any other file.
 - A YouTube video on your phone comes from YouTube, which learns the laptop's name on your network but not your link.
 - If something goes wrong, look in `data\log.txt`. It never contains what you type.

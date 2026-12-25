@@ -60,6 +60,10 @@
   header { grid-area: head; display: flex; justify-content: space-between; gap: 12px; padding: 2px 6px 12px; color: var(--head); font-size: 13px; }
   #name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #battery { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #asking { min-width: 0; display: flex; align-items: center; gap: 8px; margin: -12px 0 -12px -6px; padding: 12px 6px; font-weight: 600; }
+  #asking span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #asking i { flex: none; width: 9px; height: 9px; border-radius: 5px; background: var(--warn); }
+  header:has(#asking:not([hidden])) #name { display: none; }
   #problem { grid-area: problem; padding: 11px 14px; margin-bottom: 12px; border-radius: 14px; background: #7a2a26; color: #fff; font-size: 14px; }
 
   main { grid-area: main; min-height: 0; }
@@ -266,6 +270,36 @@
   .session.session.others i { background: none; box-shadow: inset 0 0 0 2px var(--busy); }
   .session.working i { background: var(--busy); animation: work 1.8s ease-in-out infinite; }
   @keyframes work { 50% { opacity: .35; } }
+  /* What Claude asks, above the sessions. */
+  #asks { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 10px; }
+  #asks:empty { display: none; }
+  .ask { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; padding: 14px 16px 16px; transition: opacity .2s; }
+  .ask.sent { opacity: .45; pointer-events: none; }
+  .ask small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--warn-ink); }
+  .ask h2 { font-size: 18px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+  .ask small + h2 { margin-top: -7px; }
+  .ask h2:not(small + h2) { margin-top: 6px; }
+  #sessions .ask p { padding: 0; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+  .ask pre { max-height: max(120px, 36vh); overflow-y: auto; overscroll-behavior-y: contain; padding: 10px 12px; border-radius: var(--chip, 12px); background: rgb(var(--tint) / 10%); font: 13px/1.5 ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+  .ask pre.more { -webkit-mask: linear-gradient(#000 calc(100% - 40px), #0003); mask: linear-gradient(#000 calc(100% - 40px), #0003); }  /* there is more to read */
+  .ask pre.text { font: inherit; font-size: 14px; }
+  .ask pre.path { padding: 0; background: none; color: var(--soft); }
+  .ask pre.old { box-shadow: inset 3px 0 var(--off); }
+  .ask pre.new { box-shadow: inset 3px 0 var(--call); }
+  .ask pre.old::before { content: '− '; }
+  .ask pre.old ~ .new::before { content: '+ '; }
+  .ask .answers { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; transition: opacity .2s; }
+  .ask button { min-height: 48px; padding: 8px 14px; border-radius: var(--tap, 15px); background: rgb(var(--tint) / 14%); font-weight: 600; }
+  .ask button:active { background: rgb(var(--tint) / 28%); }
+  .ask .yes, .ask button[aria-checked=true] { background: var(--on); color: var(--on-ink); }
+  .ask .yes:active { background: var(--on); opacity: .75; }
+  .ask .yes:disabled, .settling .answers { opacity: .4; }
+  .ask .options { display: grid; gap: 7px; }
+  .ask .options button { text-align: left; }
+  .ask .options span { display: block; font-size: 13px; font-weight: 400; line-height: 1.3; opacity: .8; }
+  .ask input { width: 100%; height: 46px; padding: 0 14px; border: 0; border-radius: var(--tap, 15px); background: rgb(var(--tint) / 14%); color: var(--ink); font: inherit; font-size: 17px; user-select: text; -webkit-user-select: text; }
+  .ask input::placeholder { color: var(--soft); }
+
   .sessions.card { text-align: left; }
   .sessions.card .inside { padding: 11px 14px; display: flex; flex-flow: column wrap; align-content: start; gap: 9px 20px; overflow: hidden; }  /* wrapping hides a row that would be cut in half */
   .sessions.card .inside > * { width: 100%; }
@@ -555,6 +589,8 @@
     --toast: #29231b; --toast-ink: #fffcf5; --haze: .16; --bar: 16px; --tab-round: 12px; --chip: 12px; --tap: 12px; --pad: 12px;
   }
 
+  [data-theme=paper] .ask .yes { background: var(--pick); color: var(--pick-ink); }  /* its red would look like a warning */
+
   /* A green screen from before there were windows. */
   [data-theme=terminal] {
     --font: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Roboto Mono", monospace;
@@ -579,7 +615,7 @@
     --off: #b8321f; --off-ink: #ff9d8a; --on: linear-gradient(#ff8a4a, #f2641c); --on-ink: #211000; --fill: #ff7a33; --knob: linear-gradient(#fbf9f5, #cfc9bd);
     --pick: linear-gradient(#ff8a4a, #f2641c); --pick-ink: #211000; --toast: #211f1b; --toast-ink: #f6f2ea; --haze: .34; --bar: 18px; --tab-round: 14px; --chip: 12px; --tap: 11px; --pad: 18px;
   }
-  [data-theme=keyboard] :is(.panel, .player, .card, .tile, #sessions .session, #apps, nav, #calls, #mouse > .glass:first-child) {
+  [data-theme=keyboard] :is(.panel, .player, .card, .tile, .ask, #sessions .session, #apps, nav, #calls, #mouse > .glass:first-child) {
     --tint: 255 255 255; --ink: #f6f2ea; --soft: #c2bcaf; color: var(--ink);
     --clear: #211f1b; --bright: #35322c; --shade: inset 0 2px 5px #000a, 0 1px 0 #ffffff8c; --rim: linear-gradient(#0006, #0006);
     background: var(--clear); box-shadow: var(--shade);
@@ -613,7 +649,7 @@
 </head>
 <body class="offline">
 <div id="wall"></div>
-<header><span id="name">Sidelap</span><span id="battery"></span></header>
+<header><span id="name">Sidelap</span><button id="asking" hidden><i></i><span></span></button><span id="battery"></span></header>
 <div id="problem" role="status" hidden></div>
 
 <main>
@@ -637,7 +673,7 @@
     <div class="panel glass" id="mixer" aria-label="Volume mixer"><p>Apps appear here while they have sound open.</p></div>
   </section>
 
-  <section id="sessions" role="tabpanel" aria-label="Sessions" hidden></section>
+  <section id="sessions" role="tabpanel" aria-label="Sessions" hidden><div id="asks" aria-label="Questions from Claude"></div></section>
 
   <section id="stats" role="tabpanel" aria-label="Stats" hidden>
     <p id="waiting">Reading the laptop's numbers…</p>
@@ -723,6 +759,7 @@ function connect() {
     }
     else if (message.t === 'stats') showStats(message);
     else if (message.t === 'state') showState(message);
+    else if (message.t === 'questions') showQuestions(message.all);
     else if (message.t === 'done') flash(message.id);
     else if (message.t === 'watch') watchYouTube(message);
     else if (message.t === 'videos') listVideos(message.all);
@@ -758,8 +795,9 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) wantStats(); else connect(); });
 
 let toastTimer;
-function toast(text) {
+function toast(text, act = null) {
   $('toast').textContent = text; $('toast').hidden = false;
+  $('toast').onclick = act && (() => { $('toast').hidden = true; act(); });
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 3500);
 }
 
@@ -1486,17 +1524,121 @@ class Sessions {
   }
 }
 
+// ------------------------------------------------------------ what Claude asks
+const asked = new Map();  // {number: its card}
+let questions = [], settling;
+const texts = new ResizeObserver(entries => entries.forEach(({ target }) => readOn(target)));
+const readOn = text => text.classList.toggle('more', text.scrollHeight - text.scrollTop - text.clientHeight > 4);
+
+function make(kind, className, text, inside) {
+  const element = document.createElement(kind);
+  if (className) element.className = className;
+  if (text) element.textContent = text;
+  inside?.append(element);
+  return element;
+}
+
+const inShort = ({ name, kind, title }) => kind === 'permission' ? `${name} asks: ${title}` : kind === 'plan' ? `${name} has a plan` : `${name} has a question`;
+
+function showQuestions(all) {
+  const fresh = all.filter(question => !asked.has(question.id)), many = asked.size;
+  for (const [id, card] of asked) if (!all.some(question => question.id === id)) { card.remove(); asked.delete(id); }
+  if (fresh.length || many !== asked.size) {
+    // Cards just moved, so a tap in this moment was meant for something else.
+    $('asks').classList.add('settling');
+    clearTimeout(settling); settling = setTimeout(() => $('asks').classList.remove('settling'), 600);
+  }
+  for (const question of fresh) { const card = questionCard(question); asked.set(question.id, card); $('asks').append(card); }
+  questions = all;
+  if (all.length) showTab('sessions', true);
+  if (fresh.length && $('sessions').hidden) toast(inShort(fresh[0]), () => openTab('sessions'));
+  $('asking').lastChild.textContent = all.length > 1 ? `Claude has ${all.length} questions` : all.length ? inShort(all[0]) : '';
+  hintQuestions(); countWaiting();
+}
+const hintQuestions = () => $('asking').hidden = !questions.length || !$('sessions').hidden;
+$('asking').onclick = () => openTab('sessions');
+
+function questionCard({ id, kind, name, folder, title, why, parts = [], cut, questions = [] }) {
+  const card = make('article', 'ask glass');
+  const answer = message => {
+    if ($('asks').classList.contains('settling') || !send({ t: 'answer', id, ...message })) return;
+    document.activeElement?.blur();
+    card.classList.add('sent');
+    setTimeout(() => card.classList.remove('sent'), 4000);  // still here, so it didn't arrive
+  };
+  const input = (hint, changed, enter) => {
+    const field = make('input', '', '', card);
+    Object.assign(field, { placeholder: hint, ariaLabel: hint, enterKeyHint: 'send', autocomplete: 'off', maxLength: 2000 });
+    field.oninput = changed;
+    field.onfocus = () => setTimeout(() => field.scrollIntoView({ block: 'center' }), 350);  // once the keyboard is up
+    field.onkeydown = event => { if (event.key === 'Enter') enter(); };
+    return field;
+  };
+  make('small', '', [name, folder !== name && folder].filter(Boolean).join(' · '), card);
+
+  if (kind === 'question') {
+    const picks = questions.map(() => ({ of: [], own: '' }));
+    const complete = () => picks.every(pick => pick.of.length || pick.own.trim());
+    const submit = () => complete() && answer({ picks });
+    let yes;
+    questions.forEach(({ text, several, options }, index) => {
+      const pick = picks[index];
+      make('h2', '', text, card);
+      const list = make('div', 'options', '', card);
+      list.setAttribute('role', several ? 'group' : 'radiogroup'); list.setAttribute('aria-label', text);
+      const show = () => {
+        [...list.children].forEach((option, number) => option.setAttribute('aria-checked', pick.of.includes(number)));
+        yes.disabled = !complete();
+      };
+      options.forEach(({ label, about }, number) => {
+        const option = make('button', '', label, list);
+        option.setAttribute('role', several ? 'checkbox' : 'radio'); option.setAttribute('aria-checked', false);
+        if (about) make('span', '', about, option);
+        option.onclick = () => {
+          const has = pick.of.includes(number);
+          pick.of = several ? (has ? pick.of.filter(other => other !== number) : [...pick.of, number].sort((a, b) => a - b)) : [number];
+          if (!several) pick.own = own.value = '';
+          show();
+        };
+      });
+      const own = input(several ? 'Something else as well' : 'Something else', () => { pick.own = own.value; if (!several && own.value.trim()) pick.of = []; show(); }, submit);
+    });
+    yes = make('button', 'yes', 'Send', make('div', 'answers', '', card));
+    yes.disabled = true; yes.onclick = submit;
+    return card;
+  }
+
+  make('h2', '', title, card);
+  if (why) make('p', '', why, card);
+  for (const part of parts) {
+    const text = make('pre', part.kind, part.text, card);
+    text.onscroll = () => readOn(text);
+    texts.observe(text);
+  }
+  if (cut) make('p', '', 'This is too long to show here. Read it on the laptop.', card);
+  const own = kind === 'plan' && input('What should change?', null, () => own.value.trim() && no.click());
+  const does = make('div', 'answers', '', card);
+  const no = make('button', 'no', kind === 'plan' ? 'Keep planning' : 'Deny', does);
+  no.onclick = () => answer({ yes: false, say: own ? own.value : '' });
+  if (!cut) make('button', 'yes', kind === 'plan' ? 'Go ahead' : 'Allow', does).onclick = () => answer({ yes: true });
+  return card;
+}
+
 let sessionsShown = '', before = null;
+function countWaiting() {
+  const waiting = Math.max((state.sessions || []).filter(session => session.status === 'waiting').length, questions.length);
+  for (const badge of document.querySelectorAll('.badge')) { badge.hidden = !waiting; badge.textContent = waiting; }
+}
 function showSessions(all) {
   if (all === undefined) return;  // the laptop hasn't said yet
   // Only laptops that have such tools get the page.
-  showTab('sessions', !!all);
-  const waiting = (all || []).filter(session => session.status === 'waiting').length;
-  for (const badge of document.querySelectorAll('.badge')) { badge.hidden = !waiting; badge.textContent = waiting; }
+  showTab('sessions', !!all || questions.length > 0);
+  countWaiting();
   if (!all) return;
   for (const session of all) {
     const was = before?.get(session.id);
     if (!was || was === session.status || !$('sessions').hidden) continue;
+    if (questions.some(question => question.session === session.id)) continue;  // already said
     if (session.status === 'waiting') toast(`${session.name}: ${doing(session).toLowerCase()}`);
     else if (session.status === 'done' && !session.others) toast(`${session.name}: your turn`);
   }
@@ -1507,14 +1649,19 @@ function showSessions(all) {
   if (!all.length) {
     const none = document.createElement('p');
     none.textContent = 'No coding sessions are open. Claude Code and Codex appear here when they are.';
-    return $('sessions').replaceChildren(none);
+    return listSessions([none]);
   }
-  $('sessions').replaceChildren(...all.map(session => {
+  listSessions(all.map(session => {
     const row = sessionRow(session, 'button');
     row.classList.add('glass');
     if (session.window) row.onclick = () => send({ t: 'session', id: session.id });
     return row;
   }));
+}
+// The questions stay where they are, with whatever is being typed there.
+function listSessions(rows) {
+  while ($('asks').nextSibling) $('asks').nextSibling.remove();
+  $('sessions').append(...rows);
 }
 setInterval(() => document.hidden || showSessions(state.sessions), 20000);  // the times move on
 
@@ -1736,7 +1883,7 @@ function openTab(name) {
   placeLens();
   try { localStorage.setItem('tab', name); } catch {}
   if (name === 'deck') backToPage();
-  wantStats();
+  hintQuestions(); wantStats();
 }
 function placeLens() {
   const there = tabs.filter(tab => !tab.hidden);
