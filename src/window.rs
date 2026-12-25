@@ -613,17 +613,9 @@ impl Window {
                 self.editor = Some((Editor::new(ui.ctx(), self.lively, view), ui.ctx().content_rect().size()));
                 resize(ui.ctx(), editor::WINDOW);
             }
-            if let Some(on) = now.agents {
-                let (colour, about) = match &now.agents_problem {
-                    Some(problem) => (AMBER, problem.as_str()),
-                    None => (MUTED, "What Claude Code and Codex ask also shows up on your phone or tablet. This adds a hook to their settings. Codex wants you to trust it first: type /hooks there."),
-                };
-                let name = |ui: &mut Ui| drop(ui.label("Answer agents from the deck").on_hover_text(about));
-                row(ui, "comment", colour, name, |ui| {
-                    if switch(ui, on, "Answer agents from the deck") {
-                        wish(Wish::AnswerAgents(!on));
-                    }
-                });
+            if let Some(problem) = &now.agents_problem {
+                let name = |ui: &mut Ui| drop(ui.label("Your agents can't ask the deck").on_hover_text(problem));
+                row(ui, "comment", AMBER, name, |_| {});
                 ui.separator();
             }
             row(ui, "power", MUTED, |ui| drop(ui.label(host::START_BY_ITSELF)), |ui| {

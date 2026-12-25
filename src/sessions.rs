@@ -1,7 +1,8 @@
 //! Coding sessions on this laptop, and which of them are waiting for you.
 //!
 //! Only reads the notes these tools keep about themselves: Claude Code writes one small file per
-//! session, and Codex a log per conversation. Nothing in them is changed, and no conversation is read.
+//! session, and Codex a log per conversation. Nothing in them is changed. The one thing read from a
+//! conversation is what Claude said last, when someone opens that session on their phone.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::answers::Agent;
-use crate::open_apps;
+use crate::{open_apps, replies};
 
 /// Codex says nothing about closed sessions, so they disappear after this long.
 const CODEX_REMEMBERS: Duration = Duration::from_secs(3 * 60 * 60);
@@ -25,6 +26,21 @@ const SHELLS: [&str; 4] = ["bash", "zsh", "pwsh", "powershell"];
 const LOOK_AGAIN: Duration = Duration::from_secs(6);
 /// Enough for the last few entries of its log.
 const TAIL: u64 = 256 << 10;
+/// Enough for the last turn, even with a picture in it.
+const LAST_TURN: u64 = 3 << 20;
+/// What a phone gets to read of what was said last.
+const LONGEST: usize = 12_000;
+/// How the Claude app ends a turn with a question and buttons that answer it.
+const CLOSING: &str = "mcp__ccd_turn__wrap_up";
+
+/// How a message gets to a session.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Way {
+    /// It is open in the Claude app, which calls it this.
+    App(String),
+    /// It has a terminal, and this number.
+    Terminal(u32),
+}
 
 pub struct Places {
     pub claude: PathBuf,
@@ -68,14 +84,42 @@ impl Places {
         Some(found)
     }
 
+    /// The note of the session with this number, if that is still running.
+    fn note_of(&self, pid: u32) -> Option<Value> {
+        let note: Value = serde_json::from_slice(&fs::read(self.claude.join(format!("{pid}.json"))).ok()?).ok()?;
+        claude_session(&note).map(|_| note)
+    }
+
     /// The address that shows this session in the app it runs in. Those in a terminal have none.
     pub fn link(&self, pid: u32) -> Option<String> {
-        let note: Value = serde_json::from_slice(&fs::read(self.claude.join(format!("{pid}.json"))).ok()?).ok()?;
-        claude_session(&note)?; // still the same one
-        let id = note["hostSessionId"].as_str()?;
-        let is_plain = |letter: u8| letter.is_ascii_alphanumeric() || letter == b'-';
-        let fits = id.strip_prefix("local_").is_some_and(|rest| (1..=64).contains(&rest.len()) && rest.bytes().all(is_plain));
-        fits.then(|| format!("claude://code/continue?session={id}"))
+        Some(format!("claude://code/continue?session={}", host_id(&self.note_of(pid)?)?))
+    }
+
+    pub fn way(&self, pid: u32) -> Option<Way> {
+        way(&self.note_of(pid)?)
+    }
+
+    /// Whether it is the person's turn. In front of a question, whatever is typed could answer it.
+    pub fn is_free(&self, pid: u32) -> bool {
+        self.note_of(pid).is_some_and(|note| status(&note) == "done")
+    }
+
+    /// When it was last given something to do.
+    pub fn prompted(&self, pid: u32) -> Option<i64> {
+        self.note_of(pid)?["promptedAt"].as_i64()
+    }
+
+    /// What Claude said last, and what it asked with that.
+    pub fn last_words(&self, pid: u32) -> Option<Value> {
+        let note = self.note_of(pid)?;
+        let id = note["sessionId"].as_str().filter(|id| is_plain(id))?;
+        let folders = fs::read_dir(self.claude.parent()?.join("projects")).ok()?.flatten();
+        let mut log = folders.map(|folder| folder.path().join(format!("{id}.jsonl"))).find_map(|path| File::open(path).ok())?;
+        let length = log.metadata().ok()?.len();
+        log.seek(SeekFrom::Start(length.saturating_sub(LAST_TURN))).ok()?;
+        let mut end = Vec::new();
+        log.take(LAST_TURN).read_to_end(&mut end).ok()?;
+        Some(last_words(&String::from_utf8_lossy(&end)))
     }
 
     /// The note of the session that calls itself this.
@@ -202,6 +246,71 @@ fn is_helper(note: &Value) -> bool {
     place(note).contains("/.claude-mem/")
 }
 
+fn is_plain(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|letter| letter.is_ascii_alphanumeric() || letter == b'-')
+}
+
+/// What the Claude app calls a session that is open in it.
+fn host_id(note: &Value) -> Option<&str> {
+    note["hostSessionId"].as_str().filter(|id| id.strip_prefix("local_").is_some_and(is_plain))
+}
+
+fn way(note: &Value) -> Option<Way> {
+    if let Some(id) = host_id(note) {
+        return Some(Way::App(id.into()));
+    }
+    let in_terminal = note["entrypoint"] == "cli" && note["kind"] == "interactive";
+    Some(Way::Terminal(note["pid"].as_u64()? as u32)).filter(|_| in_terminal)
+}
+
+/// From the end of a conversation's log: what was said after the last thing Claude did, back to the
+/// message it answers.
+fn last_words(log: &str) -> Value {
+    let (mut said, mut closing, mut complete) = (Vec::<String>::new(), None, false);
+    for entry in log.lines().rev().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+        if entry["isSidechain"] == true || entry["isMeta"] == true {
+            continue;
+        }
+        let content = &entry["message"]["content"];
+        let parts = content.as_array().map(Vec::as_slice).unwrap_or_default();
+        match entry["type"].as_str() {
+            Some("user") if parts.iter().any(|part| part["type"] == "tool_result") => complete |= !said.is_empty(),
+            Some("user") => break,
+            Some("assistant") => {
+                for part in parts.iter().rev() {
+                    match part["type"].as_str() {
+                        Some("text") if !complete => said.extend(part["text"].as_str().map(str::trim).filter(|text| !text.is_empty()).map(String::from)),
+                        Some("tool_use") => {
+                            complete |= !said.is_empty();
+                            if part["name"] == CLOSING && closing.is_none() {
+                                closing = Some(part["input"].clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    said.reverse();
+    let text = said.join("\n\n");
+    let closing = closing.unwrap_or_default();
+    // Buttons that do something in the app itself have no words to send.
+    let buttons = closing["actions"].as_array().into_iter().flatten().filter(|button| button["action"].is_null());
+    let buttons: Vec<&str> = buttons.filter_map(|button| button["label"].as_str()).collect();
+    let short: String = text.chars().take(LONGEST).collect();
+    json!({"text": short, "more": short.len() < text.len(), "ask": closing["ask"].as_str(), "buttons": buttons})
+}
+
+fn status(note: &Value) -> &'static str {
+    match note["status"].as_str() {
+        Some("waiting") => "waiting",
+        Some("busy" | "shell") => "working",
+        _ => "done",
+    }
+}
+
 /// None for one that ended, and for one that was opened but never given anything to do.
 fn claude_session(note: &Value) -> Option<Value> {
     if is_helper(note) {
@@ -213,11 +322,7 @@ fn claude_session(note: &Value) -> Option<Value> {
         return None;
     }
     let since = note["statusUpdatedAt"].as_i64().or(note["updatedAt"].as_i64()).unwrap_or(0);
-    let status = match note["status"].as_str() {
-        Some("waiting") => "waiting",
-        Some("busy" | "shell") => "working",
-        _ => "done",
-    };
+    let status = status(note);
     let opened = note["startedAt"].as_i64().unwrap_or(0);
     if status == "done" && note["promptedAt"].is_null() && since - opened < 10_000 {
         return None;
@@ -227,7 +332,7 @@ fn claude_session(note: &Value) -> Option<Value> {
     Some(json!({
         "id": pid.to_string(), "tool": "Claude Code", "name": name, "folder": folder, "status": status,
         "why": note["waitingFor"].as_str().filter(|_| status == "waiting").map(reason), "since": since,
-        "window": true, "place": place(note),
+        "window": true, "reply": replies::WORKS && way(note).is_some(), "place": place(note),
     }))
 }
 
@@ -340,6 +445,47 @@ mod tests {
         assert_eq!((&found[0]["why"], &found[0]["folder"]), (&json!("Needs your permission"), &json!("shop")));
         assert_eq!((&found[1]["status"], &found[1]["why"]), (&json!("working"), &Value::Null));
         done(places);
+    }
+
+    #[test]
+    fn a_reply_finds_its_way() {
+        let id = "local_0a-1";
+        assert_eq!(way(&json!({"pid": 7, "entrypoint": "claude-desktop", "hostSessionId": id})), Some(Way::App(id.into())));
+        assert_eq!(way(&json!({"pid": 7, "entrypoint": "cli", "kind": "interactive"})), Some(Way::Terminal(7)));
+        // One in an editor's side bar, one that runs by itself, and an address that is none.
+        assert_eq!(way(&json!({"pid": 7, "entrypoint": "claude-vscode", "kind": "interactive"})), None);
+        assert_eq!(way(&json!({"pid": 7, "entrypoint": "cli", "kind": "bg"})), None);
+        assert_eq!(way(&json!({"pid": 7, "entrypoint": "claude-desktop", "hostSessionId": "local_1&x=2"})), None);
+        let places = places("free");
+        fs::create_dir_all(&places.claude).unwrap();
+        let me = std::process::id();
+        for (status, free) in [("idle", true), ("busy", false), ("waiting", false), ("shell", false)] {
+            fs::write(places.claude.join(format!("{me}.json")), json!({"pid": me, "status": status, "promptedAt": 5}).to_string()).unwrap();
+            assert_eq!(places.is_free(me), free, "{status}");
+        }
+        assert_eq!((places.prompted(me), places.is_free(me + 1)), (Some(5), false));
+        done(places);
+    }
+
+    #[test]
+    fn what_was_said_last() {
+        let line = |who: &str, content: Value| json!({"type": who, "message": {"content": content}}).to_string();
+        let text = |text: &str| json!([{"type": "text", "text": text}]);
+        let result = || line("user", json!([{"type": "tool_result", "content": "ok"}]));
+        let closing = json!([{"type": "tool_use", "name": CLOSING, "input": {
+            "recap": "Done.", "ask": "Publish it?", "actions": [{"label": "Publish"}, {"action": "commit"}, {"label": "Not now"}]}}]);
+        let earlier = [line("user", json!("Do it")), line("assistant", closing.clone()), line("assistant", text("An old answer"))];
+        let log = [&earlier[..], &[
+            line("user", json!("And now this")), line("assistant", text("On it")), line("assistant", closing), result(),
+            line("assistant", json!([{"type": "thinking", "thinking": "hm"}])), line("assistant", text(" It works. ")), line("assistant", text("Try it")),
+            json!({"type": "assistant", "isSidechain": true, "message": {"content": text("A helper")}}).to_string(), json!({"type": "summary"}).to_string(),
+        ]].concat().join("\n");
+        assert_eq!(last_words(&log), json!({"text": "It works.\n\nTry it", "more": false, "ask": "Publish it?", "buttons": ["Publish", "Not now"]}));
+        // The question belongs to the turn it was asked in.
+        let log = format!("half a line}}\n{log}\n{}\n{}", line("user", json!("Publish")), line("assistant", text("It's out")));
+        assert_eq!(last_words(&log), json!({"text": "It's out", "more": false, "ask": null, "buttons": []}));
+        assert_eq!(last_words(""), json!({"text": "", "more": false, "ask": null, "buttons": []}));
+        assert_eq!(last_words(&line("assistant", text(&"é".repeat(LONGEST + 1))))["more"], true);
     }
 
     #[test]

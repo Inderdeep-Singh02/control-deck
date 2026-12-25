@@ -103,9 +103,13 @@ Whatever plays on the laptop shows its cover, title and artist on the Sound page
 
 ## Coding sessions
 
-The **Sessions** page is there if you use Claude Code (in its app or a terminal) or Codex on the laptop. Sessions that wait
-for you come first: with a question, or for permission. The number on the tab says how many. Tap a session to open it
-on the laptop: in the Claude app the session itself, otherwise its terminal.
+The **Sessions** page is there if you use Claude Code (in its app or a terminal) or Codex on the laptop. Each session has
+one card, and those that wait for you come first. The number on the tab says how many. Tap a card for what is in it:
+
+- **It asks something:** the question, to answer right there. If several sessions ask, one is open and the others show their
+  question in short. Answer one and the next opens.
+- **Your turn:** what Claude said last, the question it ended with and its buttons, and a field for your reply.
+- **Open on the laptop** shows the session there: in the Claude app the session itself, otherwise its terminal.
 
 | It says | What that means |
 | --- | --- |
@@ -117,11 +121,9 @@ on the laptop: in the Claude app the session itself, otherwise its terminal.
 
 Codex doesn't say when it is waiting, so its sessions are only working or your turn.
 
-### Answer agents from the deck
+### Answering
 
-This switch, for coding agents, is in Sidelap's window as soon as your layout shows your sessions: choose **Coding**, **AI assistants** or
-**Full desk**, or add the Sessions card to your own. Once it is on, whatever Claude Code or Codex asks also shows up on
-the **Sessions** page:
+What Claude Code or Codex asks shows up on the deck as well:
 
 - **A permission:** the whole command or change, with Allow and Deny. Allow counts for this one time.
 - **A question** (Claude Code): its options, or your own words.
@@ -134,11 +136,23 @@ the **Sessions** page:
 
 Something too long to read on a phone can only be allowed on the laptop.
 
-The switch adds one hook to Claude Code's `settings.json` and one to Codex's `hooks.json`, and changes nothing else in
-them. Turning it off takes them out again. While Sidelap is closed, both ask on the laptop as usual.
+For this, Sidelap adds one hook to Claude Code's `settings.json` and one to Codex's `hooks.json` when a phone first connects,
+and changes nothing else in them. While Sidelap is closed, both ask on the laptop as usual. If you don't want this, put
+`"answers": false` in `deck.json`, which also takes the hooks out again. Do that before you delete Sidelap.
 
 Cursor, Copilot and Gemini CLI offer no way to answer them from another app just when they ask, so they stay on the
 laptop.
+
+### Replying
+
+Your reply goes to Claude Code as if you had typed it on the laptop. This works on Windows, for sessions in the Claude app and
+in a terminal, and only while it is your turn. A session that works or asks for permission takes no reply, so a stray
+"yes" can't allow anything.
+
+- **In the Claude app**, the session opens on the laptop first. If there is unsent text in it, or several sessions are side
+  by side, Sidelap leaves it alone and says so.
+- **In a terminal**, no window has to be open or in front. Text you left unsent there goes along with your reply.
+- **Codex** and Claude Code inside an editor can't take replies from the deck.
 
 ## The Sound page
 
@@ -254,7 +268,7 @@ and reopen the deck. If your phone has Reduce Transparency on, the glass becomes
 - **Anyone with your deck link on an approved network can control the laptop.** For a new link, quit the app, delete `data\key.txt`, open the app and scan the new code.
 - The connection is not encrypted, which is why networks need approval. In public, use your hotspot or the cable.
 - If you open the deck on your phone on a shared Wi-Fi, someone there could still see the link. It won't work for them there, but make a new link if you're worried.
-- The names of songs, videos and coding sessions, and what coding agents ask, go to your phone and nowhere else.
+- The names of songs, videos and coding sessions, what coding agents ask, and what Claude said last in a session you tap go to your phone and nowhere else.
 - A phone with your link can watch the videos in the **Videos** list. It can't open any other file.
 - A YouTube video on your phone comes from YouTube, which learns the laptop's name on your network but not your link.
 - If something goes wrong, look in `data\log.txt`. It never contains what you type.

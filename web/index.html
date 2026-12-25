@@ -257,8 +257,7 @@
   #sessions > * { flex: none; }
   #sessions p { padding: 14px 6px; color: var(--soft); font-size: 14px; }
   .session { position: relative; display: grid; grid-template: "mark name when" auto "mark what what" auto / auto minmax(0, 1fr) auto; column-gap: 12px; align-items: center; width: 100%; text-align: left; }
-  #sessions .session { padding: 13px 16px 14px; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
-  #sessions .session:active { background: var(--bright); transform: scale(1.02); }
+  #sessions .session { padding: 13px 16px 14px; }
   .session i { grid-area: mark; width: 11px; height: 11px; border-radius: 6px; background: rgb(var(--tint) / 44%); }
   .session b { grid-area: name; font-weight: 600; font-size: 15px; }
   .session b, .session span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -270,15 +269,24 @@
   .session.session.others i { background: none; box-shadow: inset 0 0 0 2px var(--busy); }
   .session.working i { background: var(--busy); animation: work 1.8s ease-in-out infinite; }
   @keyframes work { 50% { opacity: .35; } }
-  /* What coding agents ask, above the sessions. */
-  #asks { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 10px; }
-  #asks:empty { display: none; }
-  .ask { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; padding: 14px 16px 16px; transition: opacity .2s; }
+  /* Every session has one card, with what it asks or said last inside. */
+  .one { min-width: 0; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+  .one:has(> .session:not(:disabled):active) { background: var(--bright); transform: scale(1.015); }
+  .one .session { grid-template: "mark name when fold" auto "mark what what fold" auto / auto minmax(0, 1fr) auto auto; }
+  .one .session:not(:disabled)::after { content: ''; grid-area: fold; width: 7px; height: 7px; margin: -4px 1px 0 2px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; }
+  .one.open .session::after { margin-top: 4px; transform: rotate(225deg); }
+  .one.open .session :is(b, span) { white-space: normal; overflow-wrap: anywhere; }
+  .one .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0 16px; padding: 14px 0 16px; border-top: 1px solid rgb(var(--tint) / 14%); }
+  .one:not(.open) .body { display: none; }
+  .one.sent .body { opacity: .45; pointer-events: none; transition: opacity .2s; }
+  .one .elsewhere { justify-self: center; min-height: 44px; margin: -8px 0 -10px; padding: 0 16px; font-size: 14px; color: var(--soft); }
+  .one .elsewhere:active { color: var(--ink); }
+  .ask { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; transition: opacity .2s; }
+  .ask + .ask:not(.reply) { padding-top: 14px; border-top: 1px solid rgb(var(--tint) / 14%); }
+  .ask:empty { display: none; }
   .ask.sent { opacity: .45; pointer-events: none; }
-  .ask small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--warn-ink); }
   .ask h2 { font-size: 18px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-  .ask small + h2 { margin-top: -7px; }
-  .ask h2:not(small + h2) { margin-top: 6px; }
+  .ask * + h2 { margin-top: 6px; }
   #sessions .ask p { padding: 0; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
   .ask pre { max-height: max(120px, 36vh); overflow-y: auto; overscroll-behavior-y: contain; padding: 10px 12px; border-radius: var(--chip, 12px); background: rgb(var(--tint) / 10%); font: 13px/1.5 ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
   .ask pre.more { -webkit-mask: linear-gradient(#000 calc(100% - 40px), #0003); mask: linear-gradient(#000 calc(100% - 40px), #0003); }  /* there is more to read */
@@ -288,17 +296,35 @@
   .ask pre.new { box-shadow: inset 3px 0 var(--call); }
   .ask pre.old::before { content: '− '; }
   .ask pre.old ~ .new::before { content: '+ '; }
-  .ask .answers { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; transition: opacity .2s; }
+  .ask .answers:not(.write) { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+  .answers { transition: opacity .2s; }
   .ask button { min-height: 48px; padding: 8px 14px; border-radius: var(--tap, 15px); background: rgb(var(--tint) / 14%); font-weight: 600; }
   .ask button:active { background: rgb(var(--tint) / 28%); }
   .ask .yes, .ask button[aria-checked=true] { background: var(--on); color: var(--on-ink); }
   .ask .yes:active { background: var(--on); opacity: .75; }
-  .ask .yes:disabled, .settling .answers { opacity: .4; }
+  .ask .yes:disabled, .settling :is(.answers:not(.write), .write button, .picks) { opacity: .4; }
   .ask .options { display: grid; gap: 7px; }
   .ask .options button { text-align: left; }
   .ask .options span { display: block; font-size: 13px; font-weight: 400; line-height: 1.3; opacity: .8; }
-  .ask input { width: 100%; height: 46px; padding: 0 14px; border: 0; border-radius: var(--tap, 15px); background: rgb(var(--tint) / 14%); color: var(--ink); font: inherit; font-size: 17px; user-select: text; -webkit-user-select: text; }
-  .ask input::placeholder { color: var(--soft); }
+  .ask :is(input, textarea) { width: 100%; height: 46px; padding: 0 14px; border: 0; border-radius: var(--tap, 15px); background: rgb(var(--tint) / 14%); color: var(--ink); font: inherit; font-size: 17px; user-select: text; -webkit-user-select: text; }
+  .ask :is(input, textarea)::placeholder { color: var(--soft); }
+  .ask textarea { display: block; max-height: 160px; padding: 12px 14px; line-height: 22px; resize: none; scrollbar-width: none; }
+  .ask .words { max-height: max(130px, 40vh); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: none; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+  .words > * + * { margin-top: 9px; }
+  .words > .item + .item { margin-top: 4px; }
+  .ask .words.more { -webkit-mask: linear-gradient(#000 calc(100% - 40px), #0003); mask: linear-gradient(#000 calc(100% - 40px), #0003); }
+  #sessions .words p { font-size: inherit; color: inherit; white-space: pre-line; }
+  #sessions .words .item { padding-left: calc(18px + var(--deep, 0) * 9px); text-indent: -14px; }
+  .words code { padding: 1px 5px; border-radius: 5px; background: rgb(var(--tint) / 12%); font: .88em ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; }
+  .ask .words pre { max-height: none; overflow-x: auto; white-space: pre; }
+  .words .table { overflow-x: auto; scrollbar-width: none; }
+  .words table { border-collapse: collapse; font-size: 13.500px; line-height: 1.35; }
+  .words td { min-width: 60px; padding: 6px 14px 6px 0; vertical-align: top; overflow-wrap: normal; border-bottom: 1px solid rgb(var(--tint) / 14%); }
+  .words tr:first-child td { font-weight: 600; }
+  .ask .picks { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ask .picks button { flex: 1 1 auto; }
+  .ask .write { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+  .ask .write button { min-height: 46px; padding: 0 18px; }
 
   .sessions.card { text-align: left; }
   .sessions.card .inside { padding: 11px 14px; display: flex; flex-flow: column wrap; align-content: start; gap: 9px 20px; overflow: hidden; }  /* wrapping hides a row that would be cut in half */
@@ -485,7 +511,8 @@
     #sound { --player: 164px; --output: 52px; --wide: 52px; }
     #sound .wide { padding: 0 14px; gap: 8px; grid-template-columns: 28px minmax(0, 1fr); }
     #sound .wide small { display: none; }
-    #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; }
+    #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: dense; align-content: start; }
+    .one.open { grid-column: 1 / -1; }
     #open button { height: 34px; }
     #stats:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
     #mouse:not([hidden]) { display: grid; grid-template: "type pad" auto "row pad" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.25fr); column-gap: 12px; }
@@ -538,7 +565,8 @@
   }
   /* Wide enough for two columns. */
   @media (min-width: 900px) and (min-height: 521px) {
-    #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; }
+    #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: dense; align-content: start; }
+    .one.open { grid-column: 1 / -1; }
   }
   /* Sound in two columns, both as high as the screen: what is there takes all the room there is. */
   @media (orientation: landscape) and (max-height: 520px), (min-width: 900px) and (min-height: 521px) {
@@ -615,7 +643,7 @@
     --off: #b8321f; --off-ink: #ff9d8a; --on: linear-gradient(#ff8a4a, #f2641c); --on-ink: #211000; --fill: #ff7a33; --knob: linear-gradient(#fbf9f5, #cfc9bd);
     --pick: linear-gradient(#ff8a4a, #f2641c); --pick-ink: #211000; --toast: #211f1b; --toast-ink: #f6f2ea; --haze: .34; --bar: 18px; --tab-round: 14px; --chip: 12px; --tap: 11px; --pad: 18px;
   }
-  [data-theme=keyboard] :is(.panel, .player, .card, .tile, .ask, #sessions .session, #apps, nav, #calls, #mouse > .glass:first-child) {
+  [data-theme=keyboard] :is(.panel, .player, .card, .tile, .one, #apps, nav, #calls, #mouse > .glass:first-child) {
     --tint: 255 255 255; --ink: #f6f2ea; --soft: #c2bcaf; color: var(--ink);
     --clear: #211f1b; --bright: #35322c; --shade: inset 0 2px 5px #000a, 0 1px 0 #ffffff8c; --rim: linear-gradient(#0006, #0006);
     background: var(--clear); box-shadow: var(--shade);
@@ -673,7 +701,7 @@
     <div class="panel glass" id="mixer" aria-label="Volume mixer"><p>Apps appear here while they have sound open.</p></div>
   </section>
 
-  <section id="sessions" role="tabpanel" aria-label="Sessions" hidden><div id="asks" aria-label="Questions from your sessions"></div></section>
+  <section id="sessions" role="tabpanel" aria-label="Sessions" hidden></section>
 
   <section id="stats" role="tabpanel" aria-label="Stats" hidden>
     <p id="waiting">Reading the laptop's numbers…</p>
@@ -759,7 +787,9 @@ function connect() {
     }
     else if (message.t === 'stats') showStats(message);
     else if (message.t === 'state') showState(message);
-    else if (message.t === 'questions') { canAnswer = message.on; showQuestions(message.all); }
+    else if (message.t === 'questions') showQuestions(message.all);
+    else if (message.t === 'said') sessionCards.get(message.id)?.hear(message);
+    else if (message.t === 'replied') sessionCards.get(message.id)?.arrived(message.ok);
     else if (message.t === 'done') flash(message.id);
     else if (message.t === 'watch') watchYouTube(message);
     else if (message.t === 'videos') listVideos(message.all);
@@ -1498,13 +1528,12 @@ const ago = ms => {
 const doing = session => session.status === 'waiting' ? session.why || 'Waiting for you' : session.status === 'working' ? 'Working'
   : session.status === 'background' ? 'Still running something' : session.others ? 'Another session here is working' : 'Your turn';
 
-function sessionRow(session, kind) {
-  const row = document.createElement(kind);
+const newRow = (kind, inside) => { const row = make(kind, 'session', '', inside); row.innerHTML = '<i></i><b></b><small></small><span></span>'; return row; };
+function fillRow(row, session, about = [doing(session), session.folder !== session.name && session.folder, session.tool].filter(Boolean).join(' · ')) {
   row.className = `session ${session.others ? 'others' : session.status}`;
-  row.innerHTML = '<i></i><b></b><small></small><span></span>';
   row.querySelector('b').textContent = session.name || session.tool;
   row.querySelector('small').textContent = session.since ? ago(session.since) : '';
-  row.querySelector('span').textContent = [doing(session), session.folder !== session.name && session.folder, session.tool].filter(Boolean).join(' · ');
+  row.querySelector('span').textContent = about;
   return row;
 }
 
@@ -1520,13 +1549,14 @@ class Sessions {
     const all = state.sessions || [], many = (...of) => all.filter(session => of.includes(session.status)).length;
     const title = document.createElement('h2');
     title.textContent = many('waiting') ? `${many('waiting')} waiting for you` : many('working', 'background') ? `${many('working', 'background')} working` : all.length ? 'None working' : 'No coding sessions';
-    this.element.firstChild.replaceChildren(title, ...all.map(session => sessionRow(session, 'div')));
+    this.element.firstChild.replaceChildren(title, ...all.map(session => fillRow(newRow('div'), session)));
   }
 }
 
 // ----------------------------------------------------- what coding agents ask
-const asked = new Map();  // {number: its card}
-let questions = [], settling, canAnswer = false, hasAnswered = false;
+const sessionCards = new Map();  // {session: its card}
+const folded = new Set();  // questions the person put away
+let questions = [], opened = null, settling, hasAnswered = false, before = null;
 try { hasAnswered = !!localStorage.getItem('answered'); } catch {}
 const texts = new ResizeObserver(entries => entries.forEach(({ target }) => readOn(target)));
 const readOn = text => text.classList.toggle('more', text.scrollHeight - text.scrollTop - text.clientHeight > 4);
@@ -1538,45 +1568,62 @@ function make(kind, className, text, inside) {
   inside?.append(element);
   return element;
 }
+function longText(text) {
+  text.onscroll = () => readOn(text);
+  texts.observe(text);
+  return text;
+}
+function writingField(kind, hint, inside, changed, enter) {
+  const field = make(kind, '', '', inside);
+  Object.assign(field, { placeholder: hint, ariaLabel: hint, enterKeyHint: 'send', autocomplete: 'off', maxLength: 2000 });
+  field.oninput = changed;
+  field.onfocus = () => setTimeout(() => field.scrollIntoView({ block: 'center' }), 350);  // once the keyboard is up
+  field.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); enter(); } };
+  return field;
+}
+// Cards just moved, so a tap in this moment was meant for something else.
+function settle() {
+  $('sessions').classList.add('settling');
+  clearTimeout(settling); settling = setTimeout(() => $('sessions').classList.remove('settling'), 600);
+}
+const isSettling = () => $('sessions').classList.contains('settling');
+function knowsHow() { hasAnswered = true; try { localStorage.setItem('answered', 1); } catch {} }
 
 const inShort = ({ name, kind, title }) => kind === 'permission' ? `${name} asks: ${title}` : kind === 'plan' ? `${name} has a plan` : `${name} has a question`;
+const asksFor = ({ kind, title, questions }) => kind === 'permission' ? title : kind === 'plan' ? 'Has a plan for you' : questions[0].text;
+const asksIn = session => questions.filter(question => question.session === session);
 
 function showQuestions(all) {
-  const fresh = all.filter(question => !asked.has(question.id)), many = asked.size;
-  for (const [id, card] of asked) if (!all.some(question => question.id === id)) { card.remove(); asked.delete(id); }
-  if (fresh.length || many !== asked.size) {
-    // Cards just moved, so a tap in this moment was meant for something else.
-    $('asks').classList.add('settling');
-    clearTimeout(settling); settling = setTimeout(() => $('asks').classList.remove('settling'), 600);
-  }
-  for (const question of fresh) { const card = questionCard(question); asked.set(question.id, card); $('asks').append(card); }
+  const has = (list, one) => list.some(other => other.id === one.id);
+  const fresh = all.filter(question => !has(questions, question)), gone = questions.filter(question => !has(all, question));
   questions = all;
   if (all.length) showTab('sessions', true);
-  if (fresh.length && $('sessions').hidden) toast(inShort(fresh[0]), () => openTab('sessions'));
+  if (fresh.length || gone.length) settle();
+  // On to the next one, but never away from something the person is reading.
+  if (opened === null || (gone.some(question => question.session === opened) && !asksIn(opened).length)) openNext();
+  if (fresh.length && $('sessions').hidden) toast(inShort(fresh[0]), () => goToSession(fresh[0].session));
   $('asking').lastChild.textContent = all.length > 1 ? `${all.length} questions for you` : all.length ? inShort(all[0]) : '';
-  hintQuestions(); countWaiting(); showSessions(state.sessions);
+  hintQuestions(); showSessions(state.sessions);
 }
+const openNext = () => opened = questions.find(question => !folded.has(question.id))?.session ?? null;
 const hintQuestions = () => $('asking').hidden = !questions.length || !$('sessions').hidden;
-$('asking').onclick = () => openTab('sessions');
+$('asking').onclick = () => goToSession(questions[0]?.session);
+function goToSession(id) {
+  openTab('sessions');
+  opened = id ?? null; showSessions(state.sessions);
+  sessionCards.get(id)?.element.scrollIntoView({ block: 'nearest' });
+}
 
-function questionCard({ id, agent, kind, name, folder, title, why, parts = [], cut, questions = [] }) {
-  const card = make('article', 'ask glass');
+function questionCard({ id, agent, kind, title, why, parts = [], cut, questions = [] }) {
+  const card = make('div', 'ask');
   const answer = message => {
-    if ($('asks').classList.contains('settling') || !send({ t: 'answer', id, ...message })) return;
+    if (isSettling() || !send({ t: 'answer', id, ...message })) return;
     document.activeElement?.blur();
-    hasAnswered = true; try { localStorage.setItem('answered', 1); } catch {}
+    knowsHow();
     card.classList.add('sent');
     setTimeout(() => card.classList.remove('sent'), 4000);  // still here, so it didn't arrive
   };
-  const input = (hint, changed, enter) => {
-    const field = make('input', '', '', card);
-    Object.assign(field, { placeholder: hint, ariaLabel: hint, enterKeyHint: 'send', autocomplete: 'off', maxLength: 2000 });
-    field.oninput = changed;
-    field.onfocus = () => setTimeout(() => field.scrollIntoView({ block: 'center' }), 350);  // once the keyboard is up
-    field.onkeydown = event => { if (event.key === 'Enter') enter(); };
-    return field;
-  };
-  make('small', '', [name, folder !== name && folder, agent].filter(Boolean).join(' · '), card);
+  const input = (hint, changed, enter) => writingField('input', hint, card, changed, enter);
 
   if (kind === 'question') {
     const picks = questions.map(() => ({ of: [], own: '' }));
@@ -1612,11 +1659,7 @@ function questionCard({ id, agent, kind, name, folder, title, why, parts = [], c
 
   make('h2', '', title, card);
   if (why) make('p', '', why, card);
-  for (const part of parts) {
-    const text = make('pre', part.kind, part.text, card);
-    text.onscroll = () => readOn(text);
-    texts.observe(text);
-  }
+  for (const part of parts) longText(make('pre', part.kind, part.text, card));
   if (cut) make('p', '', 'This is too long to show here. Read it on the laptop.', card);
   const own = kind === 'plan' && input('What should change?', null, () => own.value.trim() && no.click());
   const does = make('div', 'answers', '', card);
@@ -1627,49 +1670,166 @@ function questionCard({ id, agent, kind, name, folder, title, why, parts = [], c
   return card;
 }
 
-let sessionsShown = '', before = null;
-function countWaiting() {
-  const waiting = Math.max((state.sessions || []).filter(session => session.status === 'waiting').length, questions.length);
+// Enough of Markdown to read what was said.
+function prose(text, inside) {
+  const words = (line, into) => {
+    for (const part of line.split(/(\*\*.+?\*\*|`[^`]+`|!?\[[^\]]*\]\([^)]*\))/)) {
+      const inner = /^\*\*(.+)\*\*$|^`(.+)`$|^!?\[([^\]]*)\]\([^)]*\)$/.exec(part);
+      if (inner?.[1]) words(inner[1], make('b', '', '', into));
+      else if (inner?.[2]) make('code', '', inner[2], into);
+      else into.append(inner ? inner[3] : part);
+    }
+  };
+  let block = null, code = false;
+  for (const line of text.split('\n')) {
+    const fence = /^\s*```/.test(line), item = /^(\s*)([-*•]|\d+[.)])\s+(.*)/.exec(line), head = /^#+\s+(.*)/.exec(line);
+    if (fence) { code = !code; block = code ? make('pre', '', '', inside) : null; }
+    else if (code) block.append(line + '\n');
+    else if (!line.trim() || /^\s*([-*_]\s*){3,}$/.test(line)) block = null;
+    else if (/^\s*\|/.test(line)) {
+      if (block?.tagName !== 'TABLE') block = make('table', '', '', make('div', 'table', '', inside));
+      if (/^[\s|:-]+$/.test(line)) continue;
+      const row = make('tr', '', '', block);
+      for (const cell of line.trim().replace(/^\||\|$/g, '').split('|')) words(cell.trim(), make('td', '', '', row));
+    }
+    else if (head) { words(head[1], make('b', '', '', make('p', '', '', inside))); block = null; }
+    else if (item) {
+      block = make('p', 'item', '', inside); block.style.setProperty('--deep', Math.min(item[1].length, 6));
+      words(`${/\d/.test(item[2]) ? item[2] : '•'} ${item[3]}`, block);
+    } else {
+      if (block?.tagName !== 'P') block = make('p', '', '', inside); else block.append('\n');
+      words(line.trim(), block);
+    }
+  }
+}
+
+class SessionCard {
+  constructor(id) {
+    this.id = id;
+    this.asked = new Map();  // {number: its question}
+    this.element = make('article', 'one glass');
+    this.row = newRow('button', this.element);
+    this.row.onclick = () => {
+      for (const question of asksIn(id)) opened === id ? folded.add(question.id) : folded.delete(question.id);
+      opened = opened === id ? null : id;
+      showSessions(state.sessions);
+      this.element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    this.body = make('div', 'body', '', this.element);
+    this.said = make('div', 'ask', '', this.body);
+    this.answer = make('div', 'ask reply', '', this.body);
+    const write = make('div', 'write answers', '', this.answer);
+    this.field = writingField('textarea', 'Reply', write, () => this.written(), () => this.reply(this.field.value));
+    this.field.rows = 1;
+    this.go = make('button', 'yes', 'Send', write);
+    this.go.onclick = () => this.reply(this.field.value);
+    this.laptop = make('button', 'elsewhere', 'Open on the laptop', this.body);
+    this.laptop.onclick = () => send({ t: 'session', id });
+    this.written();
+  }
+  show(session, asks) {
+    const was = this.session, isOpen = opened === this.id;
+    this.session = session;
+    const place = [session.folder !== session.name && session.folder, session.tool].filter(Boolean).join(' · ');
+    fillRow(this.row, session, !asks.length ? undefined : isOpen ? place : asksFor(asks[0]));
+    this.row.disabled = !asks.length && !session.window;
+    this.row.ariaExpanded = isOpen;
+    this.element.classList.toggle('open', isOpen && !this.row.disabled);
+    this.laptop.hidden = !session.window;
+    for (const [id, card] of this.asked) if (!asks.some(question => question.id === id)) { card.remove(); this.asked.delete(id); }
+    for (const question of asks) if (!this.asked.has(question.id)) {
+      const card = questionCard(question);
+      this.asked.set(question.id, card); this.said.before(card);
+    }
+    if (was && was.status !== session.status) this.words = null;
+    // What it said before asking is of no use next to the question.
+    this.said.hidden = asks.length > 0;
+    this.answer.hidden = asks.length > 0 || !session.reply || session.status !== 'done';
+    const now = [session.status, session.status === 'working' ? 0 : session.since].join();
+    if (isOpen && session.window && !asks.length && now !== this.readAt && send({ t: 'read', id: this.id })) this.readAt = now;
+    if (!isOpen) this.readAt = null;
+    this.showWords();
+  }
+  hear(words) {
+    const isFirst = !this.words;
+    this.words = words; this.showWords();
+    if (isFirst && opened === this.id) this.element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  showWords() {
+    const now = JSON.stringify([this.words, this.answer.hidden]);
+    if (now === this.wordsShown) return;
+    this.wordsShown = now;
+    this.said.replaceChildren();
+    const { text, more, ask, buttons = [] } = this.words || {};
+    if (text) prose(text, longText(make('div', 'words', '', this.said)));
+    if (more) make('p', '', 'The rest is on the laptop.', this.said);
+    if (this.answer.hidden) return;
+    if (ask) make('h2', '', ask, this.said);
+    if (!buttons.length) return;
+    const list = make('div', 'picks', '', this.said);
+    for (const label of buttons) make('button', '', label, list).onclick = () => this.reply(label);
+  }
+  written() {
+    this.field.style.height = ''; this.field.style.height = `${Math.max(46, this.field.scrollHeight)}px`;
+    this.go.disabled = !this.field.value.trim();
+  }
+  reply(text) {
+    if (!text.trim() || isSettling() || !send({ t: 'reply', id: this.id, text })) return;
+    document.activeElement?.blur();
+    this.element.classList.add('sent'); this.go.textContent = 'Sending';
+    this.patience = setTimeout(() => this.arrived(false), 30000);
+  }
+  arrived(ok) {
+    clearTimeout(this.patience);
+    this.element.classList.remove('sent'); this.go.textContent = 'Send';
+    if (!ok) return;  // the laptop said why, and the text is still here
+    this.field.value = ''; this.written(); knowsHow();
+    toast(`Sent to ${this.session.name}`);
+    if (opened === this.id) { openNext(); showSessions(state.sessions); }
+  }
+}
+
+function countWaiting(all) {
+  const waiting = all.filter(session => session.status === 'waiting').length;
   for (const badge of document.querySelectorAll('.badge')) { badge.hidden = !waiting; badge.textContent = waiting; }
 }
 function showSessions(all) {
-  if (all === undefined) return;  // the laptop hasn't said yet
+  if (all === undefined && !questions.length) return;  // the laptop hasn't said yet
   // Only laptops that have such tools get the page.
   showTab('sessions', !!all || questions.length > 0);
-  countWaiting();
-  if (!all) return;
-  // Codex notes nowhere that it waits.
-  all = all.map(session => session.status !== 'waiting' && questions.some(question => question.session === session.id)
-    ? { ...session, status: 'waiting', why: 'Needs your permission' } : session);
+  // Codex notes nowhere that it waits, and one that asks may be too new to be known.
+  const unknown = questions.filter((question, index) => questions.findIndex(other => other.session === question.session) === index && !all?.some(session => session.id === question.session));
+  all = unknown.map(({ session, agent, name, folder }) => ({ id: session, tool: agent, name, folder })).concat(all || [])
+    .map(session => asksIn(session.id).length ? { ...session, status: 'waiting', others: false, why: session.why || 'Needs your answer' } : session)
+    .sort((one, other) => !!asksIn(other.id).length - !!asksIn(one.id).length);
+  countWaiting(all);
   for (const session of all) {
     const was = before?.get(session.id);
     if (!was || was === session.status || !$('sessions').hidden) continue;
-    if (questions.some(question => question.session === session.id)) continue;  // already said
-    if (session.status === 'waiting') toast(`${session.name}: ${doing(session).toLowerCase()}`);
-    else if (session.status === 'done' && !session.others) toast(`${session.name}: your turn`);
+    if (asksIn(session.id).length) continue;  // already said
+    const go = () => goToSession(session.id);
+    if (session.status === 'waiting') toast(`${session.name}: ${doing(session).toLowerCase()}`, go);
+    else if (session.status === 'done' && !session.others) toast(`${session.name}: your turn`, go);
   }
   if (state.now) before = new Map(all.map(session => [session.id, session.status]));
-  const isNew = canAnswer && !hasAnswered && !questions.length;
-  const now = JSON.stringify([isNew, all.map(session => [session, session.since && ago(session.since)])]);
-  if (now === sessionsShown) return;
-  sessionsShown = now;
-  if (!all.length) {
-    const none = document.createElement('p');
-    none.textContent = 'No coding sessions are open. Claude Code and Codex appear here when they are.';
-    return listSessions([none]);
-  }
-  listSessions(all.map(session => {
-    const row = sessionRow(session, 'button');
-    row.classList.add('glass');
-    if (session.window) row.onclick = () => send({ t: 'session', id: session.id });
-    return row;
-  }).concat(isNew ? make('p', '', 'When a session asks something, the question appears here and you can answer it.') : []));
+
+  for (const [id, card] of sessionCards) if (!all.some(session => session.id === id)) { card.element.remove(); sessionCards.delete(id); if (opened === id) opened = null; }
+  // Moving a card would close the keyboard.
+  const page = $('sessions'), isWriting = page.contains(document.activeElement) && document.activeElement.matches('input, textarea');
+  all.forEach((session, index) => {
+    const isNew = !sessionCards.has(session.id);
+    if (isNew) sessionCards.set(session.id, new SessionCard(session.id));
+    const card = sessionCards.get(session.id);
+    card.show(session, asksIn(session.id));
+    if (page.children[index] === card.element || (isWriting && !isNew)) return;
+    if (!isNew) settle();
+    page.insertBefore(card.element, isWriting ? hint : page.children[index]);
+  });
+  hint.textContent = !all.length ? 'No coding sessions are open. Claude Code and Codex appear here when they are.'
+    : hasAnswered || !all.some(session => session.reply) ? '' : 'Tap a session to read and answer it.';
+  hint.hidden = !hint.textContent;
 }
-// The questions stay where they are, with whatever is being typed there.
-function listSessions(rows) {
-  while ($('asks').nextSibling) $('asks').nextSibling.remove();
-  $('sessions').append(...rows);
-}
+const hint = make('p', '', '', $('sessions'));
 setInterval(() => document.hidden || showSessions(state.sessions), 20000);  // the times move on
 
 // ------------------------------------------------------------------ stats
@@ -1890,6 +2050,8 @@ function openTab(name) {
   placeLens();
   try { localStorage.setItem('tab', name); } catch {}
   if (name === 'deck') backToPage();
+  // Questions first, unless something is half written.
+  if (name === 'sessions' && questions.length && !asksIn(opened).length && !sessionCards.get(opened)?.field.value) { openNext(); showSessions(state.sessions); }
   hintQuestions(); wantStats();
 }
 function placeLens() {

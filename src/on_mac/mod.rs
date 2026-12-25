@@ -11,6 +11,7 @@ pub mod media;
 pub mod open_apps;
 pub mod pc;
 mod private;
+pub mod replies;
 pub mod shortcuts;
 pub mod sound;
 pub mod stats;

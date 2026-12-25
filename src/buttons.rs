@@ -73,15 +73,10 @@ pub struct Deck {
     pub hide_apps: Vec<String>,
     /// Whether to look for new versions.
     pub updates: bool,
+    /// Whether coding agents ask phones too. None if the file doesn't say.
+    pub answers: Option<bool>,
     /// How the phone's page looks, one of THEMES.
     pub theme: &'static str,
-}
-
-impl Deck {
-    /// Whether this card is on one of the pages.
-    pub fn shows(&self, name: &str) -> bool {
-        self.buttons.iter().any(|button| matches!(&button.action, Action::Card(card) if card == name))
-    }
 }
 
 impl Default for Deck {
@@ -95,6 +90,7 @@ impl Default for Deck {
             hide_outputs: Vec::new(),
             hide_apps: Vec::new(),
             updates: true,
+            answers: None,
             theme: THEMES[0].id,
         }
     }
@@ -318,6 +314,9 @@ fn parse(text: &str) -> Result<Deck, String> {
     let mut hasher = DefaultHasher::new();
     json!(deck.written).to_string().hash(&mut hasher);
     deck.version = format!("{:016x}", hasher.finish());
+    if let Some(answers) = file.get("answers") {
+        deck.answers = Some(answers.as_bool().ok_or("\"answers\" in deck.json can be true or false")?);
+    }
     if let Some(updates) = file.get("updates") {
         deck.updates = updates.as_bool().ok_or("\"updates\" in deck.json can be true or false")?;
     }
@@ -446,6 +445,8 @@ mod tests {
         assert_eq!(error(r#"{"buttons": [], "updates": "no"}"#), "\"updates\" in deck.json can be true or false");
         assert!(parse(r#"{"buttons": []}"#).unwrap().updates);
         assert!(!parse(r#"{"buttons": [], "updates": false}"#).unwrap().updates);
+        assert_eq!(error(r#"{"buttons": [], "answers": 1}"#), "\"answers\" in deck.json can be true or false");
+        assert_eq!(parse(r#"{"buttons": [], "answers": false}"#).unwrap().answers, Some(false));
         assert_eq!(parse(r#"{"buttons": [], "theme": "paper"}"#).unwrap().theme, "paper");
         assert!(error(r#"{"buttons": [], "theme": "pink"}"#).starts_with("\"theme\" in deck.json can be glass, midnight"));
         let one_of = "Button 1 (\"A\") in deck.json needs exactly one of: do, keys, app, open, text, card";

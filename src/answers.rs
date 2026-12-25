@@ -64,16 +64,13 @@ impl Agents {
         self.0.iter().filter_map(Settings::is_on).reduce(|one, other| one || other)
     }
 
-    /// One that can't be changed doesn't keep the others from it.
-    pub fn set(&self, on: bool) -> Result<(), String> {
-        let here = self.0.iter().filter(|agent| agent.is_on().is_some());
-        let problems: Vec<String> = here.filter_map(|agent| agent.set(on).err()).collect();
-        if problems.is_empty() { Ok(()) } else { Err(problems.join(" ")) }
-    }
-
-    /// An agent that came to the laptop after the switch was turned on asks us as well.
-    pub fn keep_up(&self) -> Result<(), String> {
-        if self.is_on() == Some(true) { self.set(true) } else { Ok(()) }
+    /// Whether that changed anything. One that can't be changed doesn't keep the others from it.
+    pub fn set(&self, on: bool) -> Result<bool, String> {
+        let others = self.0.iter().filter(|agent| agent.is_on() == Some(!on));
+        let done: Vec<_> = others.map(|agent| agent.set(on)).collect();
+        let changed = done.iter().any(Result::is_ok);
+        let problems: Vec<String> = done.into_iter().filter_map(Result::err).collect();
+        if problems.is_empty() { Ok(changed) } else { Err(problems.join(" ")) }
     }
 }
 
@@ -420,17 +417,16 @@ mod tests {
         let theirs = json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "beep"}]}]}});
         let (claude, codex) = (settings_of(Agent::Claude, "one", None), settings_of(Agent::Codex, "two", Some(&theirs.to_string())));
         claude.set(true).unwrap();
-        // Codex wasn't there yet when the switch was turned on.
+        // Codex came to the laptop later.
         let all = Agents(vec![claude, codex, settings_of(Agent::Codex, "broken_too", Some("{half"))]);
         assert_eq!((all.is_on(), all.0[1].is_on()), (Some(true), Some(false)));
-        assert_eq!(all.keep_up().unwrap_err(), "Codex's settings.json has a mistake in it, so it was left alone.");
+        assert_eq!(all.set(true).unwrap_err(), "Codex's settings.json has a mistake in it, so it was left alone.");
         let hook = all.0[1].read().unwrap()["hooks"][EVENT][0]["hooks"][0].take();
         assert!(hook["command"].as_str().unwrap().contains(" http://127.0.0.1:8766/codex "), "{hook}");
         assert_eq!((&hook["type"], &hook["timeout"]), (&json!("command"), &json!(75)));
-        assert!(all.set(false).is_err());
+        assert!(all.set(false).unwrap(), "there is nothing of ours in a file with a mistake");
         assert_eq!((all.is_on(), all.0[1].read().unwrap()), (Some(false), theirs));
-        all.keep_up().unwrap();
-        assert_eq!(all.is_on(), Some(false), "off stays off");
+        assert!(!all.set(false).unwrap(), "nothing left to change");
         assert_eq!(Agents(Vec::new()).is_on(), None);
         all.0.into_iter().for_each(done);
     }

@@ -7,6 +7,7 @@ pub mod host;
 pub mod media;
 pub mod open_apps;
 pub mod pc;
+pub mod replies;
 pub mod shortcuts;
 pub mod sound;
 pub mod stats;

@@ -33,7 +33,7 @@ mod system;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use system::{autostart, firewall, here, host, media, open_apps, pc, shortcuts, sound, stats};
+use system::{autostart, firewall, here, host, media, open_apps, pc, replies, shortcuts, sound, stats};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
@@ -51,7 +51,7 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let has = |name: &str| arguments.iter().any(|argument| argument == name);
     let after = |name: &str| arguments.iter().skip_while(|argument| *argument != name).nth(1);
-    let port = after("--port").and_then(|port| port.parse().ok()).unwrap_or(8766);
+    let port = after("--port").and_then(|port| port.parse().ok()).unwrap_or(server::USUAL_PORT);
 
     if has("--window") {
         return window::run(TITLE, ICON);

@@ -41,7 +41,7 @@ use crate::sessions::Places;
 use crate::themes::THEMES;
 use crate::videos::{self, Video};
 use crate::worker::Worker;
-use crate::{answers, controls, firewall, here, host, media, open_apps, pc, sound, stats, wallpaper};
+use crate::{answers, controls, firewall, here, host, media, open_apps, pc, replies, sound, stats, wallpaper};
 
 /// The page with its icons put in.
 static PAGE: LazyLock<String> = LazyLock::new(|| {
@@ -56,6 +56,8 @@ const MAX_TYPED: usize = 5000;
 const EARLIER: &str = "earlier-buttons.json";
 /// Covers of the last few songs, for a phone that is slow to ask.
 const COVERS: usize = 8;
+/// Where people find the deck unless they say otherwise.
+pub const USUAL_PORT: u16 = 8766;
 /// A phone that has been silent for this long is gone. It is asked every 10 seconds.
 const SILENCE: Duration = Duration::from_secs(16);
 
@@ -73,8 +75,10 @@ pub struct Deck {
     players: Worker,
     /// Measures while a phone has the Stats tab open, and asks the firewall, which is slow.
     meter: Worker,
-    /// Looks for the person's own videos when a phone asks.
+    /// Looks for the person's own videos when a phone asks, and reads what a coding session said last.
     films: Worker,
+    /// Types replies into coding sessions, one after the other.
+    typist: Worker,
     /// Where coding tools keep their notes.
     coding: Arc<Places>,
     /// The coding agents that can ask us.
@@ -197,6 +201,7 @@ impl Deck {
             players: Worker::start("players", pc::prepare_players_thread),
             meter: Worker::start("meter", pc::prepare_thread),
             films: Worker::start("films", pc::prepare_thread),
+            typist: Worker::start("typist", pc::prepare_thread),
             coding: Arc::new(Places::usual()),
             agents: answers::Agents::usual(port),
             now: Mutex::new(Now {
@@ -422,6 +427,7 @@ impl Deck {
         }
         loop {
             if self.reload_buttons() {
+                self.get_asked();
                 self.broadcast(&self.deck_message(), false);
             }
             if self.now().phones.is_empty() {
@@ -435,15 +441,77 @@ impl Deck {
 
     // -------------------------------------------------------------- coding agents
 
-    pub fn answer_agents(&self, on: bool) {
+    /// Lets coding agents ask us too, from the first phone on. Unless deck.json says otherwise, which also
+    /// takes us out of their settings again. A second copy on another port only does what deck.json says.
+    fn get_asked(&self) {
+        let (wish, nobody) = {
+            let now = self.now();
+            (now.deck.answers, now.phones.is_empty())
+        };
+        let on = wish.unwrap_or(true);
+        if (on && nobody) || (wish.is_none() && self.port != USUAL_PORT) {
+            return;
+        }
         let done = self.agents.set(on);
-        log(match &done {
-            Ok(()) if on => "coding agents ask phones too from now on",
-            Ok(()) => "coding agents no longer ask phones",
-            Err(problem) => problem,
-        });
+        match &done {
+            Ok(false) => {}
+            Ok(true) if on => log("coding agents ask phones too from now on"),
+            Ok(true) => log("coding agents no longer ask phones"),
+            Err(problem) if self.now().agents_problem.as_ref() == Some(problem) => {}
+            Err(problem) => log(problem),
+        }
         self.now().agents_problem = done.err();
         self.broadcast(&self.questions_message(), false);
+    }
+
+    /// What Claude said last, for a phone that wants to reply to it.
+    async fn read_out(&self, phone: u64, pid: u32) -> Done {
+        let coding = self.coding.clone();
+        let look = move || {
+            let mut said = coding.last_words(pid);
+            // It says that it is done a moment before its last message is in the log.
+            for _ in 0..3 {
+                if said.as_ref().is_none_or(|said| said["text"] != "") || !coding.is_free(pid) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(300));
+                said = coding.last_words(pid);
+            }
+            Ok(said)
+        };
+        let mut said = self.films.run(look).await?.unwrap_or_else(|| json!({}));
+        said["t"] = json!("said");
+        said["id"] = json!(pid.to_string());
+        self.tell(phone, &said);
+        Ok(())
+    }
+
+    async fn reply(&self, phone: u64, pid: u32, text: String) -> Done {
+        let coding = self.coding.clone();
+        let send = move || {
+            let Some(way) = coding.way(pid) else { return say("That session is closed.") };
+            if !coding.is_free(pid) {
+                return say("It isn't your turn in that session right now.");
+            }
+            let before = coding.prompted(pid);
+            replies::send(&way, &text, &|| coding.is_free(pid))?;
+            // Its own notes say whether it got there.
+            let late = Instant::now() + Duration::from_secs(7);
+            while coding.is_free(pid) && coding.prompted(pid) == before {
+                if Instant::now() > late {
+                    return say("That may not have arrived. Have a look on the laptop.");
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            Ok(())
+        };
+        let sent = self.typist.run(send).await;
+        self.tell(phone, &json!({"t": "replied", "id": pid.to_string(), "ok": sent.is_ok()}));
+        if sent.is_ok() {
+            log("a phone replied to a coding session");
+            self.refresh().await;
+        }
+        sent
     }
 
     fn questions_message(&self) -> Value {
@@ -607,7 +675,6 @@ impl Deck {
                         own_site = Some(site);
                         self.now().problem = None;
                         log(format!("started on port {}", self.port));
-                        self.now().agents_problem = self.agents.keep_up().err();
                     }
                     Err(error) => {
                         let problem = format!(
@@ -672,8 +739,6 @@ impl Deck {
             rooms: now.rooms,
             own_pages: now.own_pages.clone(),
             theme: now.deck.theme.into(),
-            // Of use to those who have their sessions on the deck. Once it is on, it can always be turned off.
-            agents: self.agents.is_on().filter(|on| *on || now.deck.shows("sessions")),
             agents_problem: now.agents_problem.clone(),
         }
     }
@@ -935,12 +1000,19 @@ impl Deck {
                 }
                 self.start(phone, async move { deck.music(player, what, value).await });
             }
-            "session" => {
+            what @ ("session" | "read" | "reply") => {
                 // Only one that phones were told about, never just any program.
                 let id = text("id")?;
                 let known = self.now().state["sessions"].as_array()?.iter().any(|session| session["id"] == *id);
                 let pid = id.parse().ok().filter(|_| known)?;
-                self.start(phone, async move { deck.show_session(phone, pid).await });
+                match what {
+                    "session" => self.start(phone, async move { deck.show_session(phone, pid).await }),
+                    "read" => self.start(phone, async move { deck.read_out(phone, pid).await }),
+                    _ => {
+                        let words = one_line(&text("text")?)?;
+                        self.start(phone, async move { deck.reply(phone, pid, words).await });
+                    }
+                }
             }
             "answer" => return self.answer(phone, message["id"].as_u64()?, &message),
             "watch" => {
@@ -1015,6 +1087,7 @@ impl Deck {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (out, mut outgoing) = mpsc::channel(64);
         self.now().phones.insert(id, Phone { out, stats: false, holding: false });
+        self.get_asked();
         self.tell(id, &self.questions_message());
         log(format!("phone connected from {from}"));
         let mut asking = tokio::time::interval(Duration::from_secs(10));
@@ -1080,6 +1153,13 @@ impl Drop for Ends {
 fn stamped(mut state: Value) -> Value {
     state["now"] = json!(since_1970());
     state
+}
+
+/// A message without anything that a terminal could take for a key. None if nothing is left of it.
+fn one_line(text: &str) -> Option<String> {
+    let plain = text.chars().take(4000).map(|letter| if letter.is_control() { ' ' } else { letter });
+    let plain = plain.collect::<String>().trim().to_string();
+    (!plain.is_empty()).then_some(plain)
 }
 
 /// In milliseconds.
@@ -1522,6 +1602,13 @@ mod tests {
         assert!(ask(HOME, &deck, &page, "").await.is_none());
         assert!(!Approved::open(&file).has(&network("home", HOME)));
         done(deck);
+    }
+
+    #[test]
+    fn a_reply_is_only_words() {
+        assert_eq!(one_line(" Yes,\r\n\u{1b}[A go on\u{3} 🎉 ").unwrap(), "Yes,   [A go on  🎉");
+        assert_eq!(one_line("\r\n\t"), None);
+        assert_eq!(one_line(&"a".repeat(9000)).unwrap().len(), 4000);
     }
 
     #[tokio::test]
