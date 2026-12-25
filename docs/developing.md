@@ -42,6 +42,8 @@ make it. From Windows, `cargo check --target aarch64-apple-darwin --all-targets`
 powershell -ExecutionPolicy Bypass -File publish.ps1 0.2.0
 ```
 
+First say what is new in `docs/whats-new.md`, which becomes the text on the download page.
+
 This tests the app, marks the version in git and sends it to GitHub, which builds the Windows app and puts it on the
 download page. The script then signs it and announces the version in `update.txt`, which is what every Sidelap reads.
 

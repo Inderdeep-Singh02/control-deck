@@ -111,6 +111,8 @@ one card, and those that wait for you come first. The number on the tab says how
 - **Your turn:** what Claude said last, its summary and question with their buttons, and a field for your reply.
 - **Open on the laptop** shows the session there: in the Claude app the session itself, otherwise its terminal.
 
+![A session that asks for permission, and a finished one to reply to](docs/sessions.webp)
+
 | It says | What that means |
 | --- | --- |
 | **Has a question**, **Needs your permission** | It can't go on without you. |

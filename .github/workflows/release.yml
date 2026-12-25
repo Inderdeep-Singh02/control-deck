@@ -31,6 +31,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: windows
@@ -43,5 +44,5 @@ jobs:
           # Up to version 0.2 the app was called Control Deck, and those copies ask for this name.
           cp made/windows/Sidelap.exe made/windows/ControlDeck.exe
           find made -type f
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Sidelap ${GITHUB_REF_NAME#v}" --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Sidelap ${GITHUB_REF_NAME#v}" --notes-file docs/whats-new.md --generate-notes \
             made/windows/Sidelap.exe made/windows/ControlDeck.exe
