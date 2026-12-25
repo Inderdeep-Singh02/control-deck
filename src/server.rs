@@ -847,7 +847,7 @@ impl Deck {
     async fn show_session(&self, phone: u64, pid: u32) -> Done {
         let coding = self.coding.clone();
         let show = move || {
-            let found = open_apps::bring_process(pid);
+            let found = coding.is_there(pid) && open_apps::bring_process(pid);
             Ok(coding.link(pid).is_some_and(|link| pc::open_target(&link).is_ok()) || found)
         };
         if !self.laptop.run(show).await? {
@@ -1001,10 +1001,8 @@ impl Deck {
                 self.start(phone, async move { deck.music(player, what, value).await });
             }
             what @ ("session" | "read" | "reply") => {
-                // Only one that phones were told about, never just any program.
-                let id = text("id")?;
-                let known = self.now().state["sessions"].as_array()?.iter().any(|session| session["id"] == *id);
-                let pid = id.parse().ok().filter(|_| known)?;
+                // Each of these looks first whether it is a session, and not just any program.
+                let pid = text("id")?.parse().ok()?;
                 match what {
                     "session" => self.start(phone, async move { deck.show_session(phone, pid).await }),
                     "read" => self.start(phone, async move { deck.read_out(phone, pid).await }),

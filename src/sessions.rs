@@ -95,6 +95,10 @@ impl Places {
         Some(format!("claude://code/continue?session={}", host_id(&self.note_of(pid)?)?))
     }
 
+    pub fn is_there(&self, pid: u32) -> bool {
+        self.note_of(pid).is_some()
+    }
+
     pub fn way(&self, pid: u32) -> Option<Way> {
         way(&self.note_of(pid)?)
     }
@@ -464,6 +468,7 @@ mod tests {
             assert_eq!(places.is_free(me), free, "{status}");
         }
         assert_eq!((places.prompted(me), places.is_free(me + 1)), (Some(5), false));
+        assert_eq!((places.is_there(me), places.is_there(me + 1)), (true, false));
         done(places);
     }
 
