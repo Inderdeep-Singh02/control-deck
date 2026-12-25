@@ -2,8 +2,8 @@
 //!
 //!   cargo run --example publish -- key
 //!       Makes the signing key if there is none yet, and shows the half that goes in src/news.rs.
-//!   cargo run --example publish -- sign <version> <ControlDeck.exe> [<Control-Deck.zip>]
-//!       Writes update.txt, which tells every Control Deck that this version is out. Without the zip,
+//!   cargo run --example publish -- sign <version> <Sidelap.exe> [<Sidelap.zip>]
+//!       Writes update.txt, which tells every Sidelap that this version is out. Without the zip,
 //!       only those on Windows.
 
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ mod news;
 
 use news::{Download, KEY, News, from_hex, hex};
 
-/// Outside the project, so it can't end up on GitHub.
+/// Outside the project, so it can't end up on GitHub. The folder still has the app's first name.
 fn place() -> PathBuf {
     std::env::home_dir().expect("no home folder").join(".control-deck").join("signing-key.txt")
 }
@@ -55,6 +55,6 @@ fn main() {
             std::fs::write("update.txt", text).unwrap();
             println!("update.txt now says {version}");
         }
-        _ => println!("publish key | publish sign <version> <ControlDeck.exe> [<Control-Deck.zip>]"),
+        _ => println!("publish key | publish sign <version> <Sidelap.exe> [<Sidelap.zip>]"),
     }
 }

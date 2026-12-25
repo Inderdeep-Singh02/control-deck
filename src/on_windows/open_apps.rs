@@ -6,9 +6,15 @@ use std::collections::hash_map::Entry;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Shell::IShellItem2;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -204,6 +210,11 @@ fn bring(is_wanted: impl Fn(&Open) -> bool) -> bool {
     let windows = with_windows(|windows| {
         windows.iter().filter(|(_, open)| is_wanted(open)).map(|(window, _)| *window).collect::<Vec<_>>()
     });
+    bring_one(&windows)
+}
+
+/// The one of these that was used last.
+fn bring_one(windows: &[HWND]) -> bool {
     let minimised: Vec<_> = windows.iter().map(|&window| unsafe { IsIconic(window) }.as_bool()).collect();
     let Some(chosen) = last_used(&minimised) else { return false };
     pc::let_next_window_in_front();
@@ -224,6 +235,56 @@ pub fn bring_back(app_id: &str) -> bool {
 /// For one of the others, by the ID that `read` gave it.
 pub fn to_front(id: &str) -> Done {
     if bring(|open| open.app.id == id) { Ok(()) } else { say("That app isn't open any more.") }
+}
+
+/// Whether this process is still the one that started then, in Windows' own count of time.
+pub fn is_running(pid: u32, started: Option<u64>) -> bool {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let (mut code, mut times) = (0, [FILETIME::default(); 4]);
+        let [begin, end, kernel, user] = &mut times;
+        let answered = GetExitCodeProcess(process, &mut code).is_ok() && GetProcessTimes(process, begin, end, kernel, user).is_ok();
+        let _ = CloseHandle(process);
+        let began = (times[0].dwHighDateTime as u64) << 32 | times[0].dwLowDateTime as u64;
+        // 259 means it has not ended.
+        answered && code == 259 && started.is_none_or(|started| started == began)
+    }
+}
+
+/// This process, the one that started it, and so on. Stops at Explorer, which starts everything.
+fn family(pid: u32) -> Vec<u32> {
+    let mut parents = HashMap::new();
+    unsafe {
+        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![pid] };
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(list, &mut entry).is_ok();
+        while more {
+            if !pc::from_wide(&entry.szExeFile).eq_ignore_ascii_case("explorer.exe") {
+                parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+            }
+            more = Process32NextW(list, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(list);
+    }
+    let mut family = Vec::new();
+    let mut next = Some(&pid).filter(|pid| parents.contains_key(pid)).copied();
+    while let Some(pid) = next.filter(|pid| !family.contains(pid)) {
+        family.push(pid);
+        next = parents.get(&pid).copied().filter(|parent| parents.contains_key(parent));
+    }
+    family
+}
+
+/// Brings the window a program runs in to the front, such as its terminal's.
+pub fn bring_process(pid: u32) -> bool {
+    let windows = windows();
+    let belongs = |window: HWND| {
+        let mut owner = 0;
+        unsafe { GetWindowThreadProcessId(window, Some(&mut owner)) };
+        owner
+    };
+    let of = |pid: u32| windows.iter().copied().filter(|&window| belongs(window) == pid).collect::<Vec<_>>();
+    family(pid).into_iter().map(of).find(|windows| !windows.is_empty()).is_some_and(|windows| bring_one(&windows))
 }
 
 #[cfg(test)]
@@ -301,5 +362,13 @@ mod tests {
         });
         assert!(is_steady);
         assert!(Program::new("nothing like it").is_none() && to_front("nothing like it").is_err());
+    }
+
+    #[test]
+    fn processes_are_told_apart() {
+        let me = std::process::id();
+        assert!(is_running(me, None) && !is_running(me, Some(1)) && !is_running(0xFFFF_FFF0, None));
+        let family = family(me);
+        assert!(family[0] == me && family.len() > 1, "{family:?}");
     }
 }

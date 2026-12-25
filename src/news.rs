@@ -1,4 +1,4 @@
-//! update.txt: which version is the newest, signed by the person who publishes Control Deck.
+//! update.txt: which version is the newest, signed by the person who publishes Sidelap.
 //!
 //! The first line is a signature of the second. Only the publisher's own computer has the key to make
 //! one, so nobody else can send out an update, not even from the page the updates are on.

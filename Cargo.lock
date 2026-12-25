@@ -767,38 +767,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "control_deck"
-version = "0.2.5"
-dependencies = [
- "axum",
- "dispatch2",
- "ed25519-compact",
- "eframe",
- "image",
- "libc",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-audio",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-services",
- "objc2-foundation 0.3.2",
- "objc2-io-kit",
- "objc2-system-configuration",
- "qrcodegen",
- "resvg",
- "serde",
- "serde_json",
- "sha2",
- "sysinfo",
- "tokio",
- "tray-icon",
- "ureq",
- "windows 0.101.0",
- "winresource",
-]
-
-[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4041,6 +4009,38 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "sidelap"
+version = "0.2.5"
+dependencies = [
+ "axum",
+ "dispatch2",
+ "ed25519-compact",
+ "eframe",
+ "image",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-audio",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-services",
+ "objc2-foundation 0.3.2",
+ "objc2-io-kit",
+ "objc2-system-configuration",
+ "qrcodegen",
+ "resvg",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "tokio",
+ "tray-icon",
+ "ureq",
+ "windows 0.101.0",
+ "winresource",
+]
 
 [[package]]
 name = "signal-hook-registry"

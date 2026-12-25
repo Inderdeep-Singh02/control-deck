@@ -1,4 +1,4 @@
-# Publishes a new version of Control Deck. Everyone who has the app is then offered the update.
+# Publishes a new version of Sidelap. Everyone who has the app is then offered the update.
 #
 #   powershell -ExecutionPolicy Bypass -File publish.ps1 0.2.0
 #
@@ -9,7 +9,7 @@ param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # downloads are many times slower with it
 Set-Location $PSScriptRoot
-$page = 'https://github.com/Inderdeep-Singh02/control-deck/releases'
+$page = 'https://github.com/Inderdeep-Singh02/sidelap/releases'
 
 function Invoke-Step([string]$What, [scriptblock]$Step) {
     Write-Host $What
@@ -41,9 +41,9 @@ if (-not (Test-Tag)) {
 }
 Invoke-Step 'Sending it to GitHub' { git push --quiet origin main "v$Version" }
 
-$folder = Join-Path ([IO.Path]::GetTempPath()) "control-deck-$Version"
+$folder = Join-Path ([IO.Path]::GetTempPath()) "sidelap-$Version"
 New-Item -ItemType Directory -Force $folder | Out-Null
-$files = @('ControlDeck.exe') # the Mac app is not part of it for now, see release.yml
+$files = @('Sidelap.exe') # the Mac app is not part of it for now, see release.yml
 Write-Host "Waiting for GitHub to build it. You can watch at $($page -replace 'releases$', 'actions')"
 $end = (Get-Date).AddMinutes(45)
 foreach ($file in $files) {
@@ -62,6 +62,6 @@ Invoke-Step 'Signing' { cargo run --quiet --example publish -- sign $Version ($f
 if (git status --porcelain) {
     Invoke-Step 'Announcing it' { git add update.txt; git commit --quiet --message "Announce $Version" }
 }
-Invoke-Step 'Telling every Control Deck' { git push --quiet origin main }
+Invoke-Step 'Telling every Sidelap' { git push --quiet origin main }
 Remove-Item -Recurse -Force $folder
-Write-Host "Done. Control Deck $Version is out: $page"
+Write-Host "Done. Sidelap $Version is out: $page"

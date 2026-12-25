@@ -1,29 +1,30 @@
 <img src="assets/icon_256.png" width="88" align="right" alt="">
 
-# Control Deck
+# Sidelap
 
-Your phone or tablet as a control deck for your laptop. Tap a button to pause the music, bring an app forward, mute the
-mic or lock the screen.
+Your phone or tablet as a control panel for your laptop. Skip a song, bring an app forward, mute the mic, or see which
+coding session is waiting for you.
 
-![The Control Deck window on the laptop, with the Deck and Sound pages on two phones](docs/hero.webp)
+![The Sidelap window on the laptop, with the Deck and Sound pages on two phones](docs/hero.webp)
 
 - **Nothing to install on the phone.** Scan a code and the deck opens in the browser. Any iPhone, iPad or Android works.
-- **Your own buttons:** apps, shortcuts, websites, media keys and more.
+- **Your own layout:** apps, shortcuts, websites, music, clocks and more, in any size and on as many pages as you like.
 - **Private:** it works over your own Wi-Fi, your phone's hotspot or the USB cable, never through the internet.
 - **Light:** it uses next to nothing while it waits next to the clock.
 
-**[Download for Windows](https://github.com/Inderdeep-Singh02/control-deck/releases/latest)**
+**[Download for Windows](https://github.com/Inderdeep-Singh02/sidelap/releases/latest)**
 
 A Mac version is on its way. See [On a Mac](#on-a-mac).
 
 ## What's on it
 
-![The four pages: Deck, Sound, Stats and Trackpad](docs/pages.webp)
+![The five pages: Deck, Sound, Sessions, Stats and Trackpad](docs/pages.webp)
 
 | Page | What it does |
 | --- | --- |
-| **Deck** | Volume, brightness and your buttons. The row below shows other open apps: tap one to bring it to the front. |
-| **Sound** | Switch between headphones and speakers, set each app's volume, and get ready for a call with one tap. |
+| **Deck** | Your buttons and cards. Swipe for more pages. The row below shows other open apps: tap one to bring it to the front. |
+| **Sound** | What's playing, headphones or speakers, each app's volume, and ready for a call with one tap. |
+| **Sessions** | Which Claude Code and Codex sessions wait for you, work or are done. |
 | **Stats** | Processor, memory, graphics, disk, network and the busiest apps, live. |
 | **Trackpad** | Move the mouse, scroll, drag and type from your phone. |
 
@@ -33,7 +34,7 @@ It fits every screen, upright or sideways, from small phones to tablets.
 
 ## Start
 
-Open `ControlDeck.exe`. Windows may say that it doesn't know the publisher: click **More info > Run anyway**. The window
+Open `Sidelap.exe`. Windows may say that it doesn't know the publisher: click **More info > Run anyway**. The window
 then takes you through three things:
 
 1. **Approve** the network you're on.
@@ -44,7 +45,7 @@ then takes you through three things:
 To open the deck like an app, add it to your Home Screen: in Safari tap **Share > Add to Home Screen**, in Chrome on
 Android use the menu > **Add to Home screen**. Without the browser's bars there is more room for the deck, too.
 
-![Pairing a phone, changing the buttons, and an update](docs/window.webp)
+![Pairing a phone and changing the layout](docs/window.webp)
 
 - The deck is on while the app is open. Closing the window leaves it on: its icon stays next to the clock.
 - To turn it off, right-click that icon and choose **Quit**.
@@ -53,7 +54,7 @@ Android use the menu > **Add to Home screen**. Without the browser's bars there 
 
 ## Updates
 
-When a new version is out, the window says so. Click **Update** and Control Deck downloads it, replaces itself and opens
+When a new version is out, the window says so. Click **Update** and Sidelap downloads it, replaces itself and opens
 again. Your buttons and your phone's link stay as they are.
 
 It asks GitHub for the newest version when you open the window and every few hours, and sends nothing about you or your
@@ -76,7 +77,20 @@ An app's button opens it. If it is already open, the button brings back the wind
 minimised. A small dot marks the buttons of apps that are open.
 
 Open apps without a button are in the row under the buttons. Tap one to bring it to the front. To give it a button, open
-the button picker while the app is open: it lists programs that were never installed too.
+the layout editor while the app is open: it lists programs that were never installed too.
+
+## Music
+
+Whatever plays on the laptop shows its cover, title and artist on the Sound page, and on the Deck if you put it there.
+
+- Skip, go back, shuffle, repeat, or slide to another moment, as far as the player allows it.
+- If several things play, such as Spotify and a video, tap a name to choose which one you control.
+
+## Coding sessions
+
+The **Sessions** page is there if you use Claude Code (in its app or a terminal) or Codex on the laptop. Sessions that wait
+for you come first: with a question, or for permission. The number on the tab says how many. Tap a session to bring its
+window to the front. Codex doesn't say when it is waiting, so its sessions are only working or done.
 
 ## The Sound page
 
@@ -90,24 +104,28 @@ Processor, memory, graphics cards, disk, network and the ten apps using the most
 
 - The small graphs cover the last minute. Slide a finger along one to read an earlier moment.
 - Tap **CPU** or **Memory** to sort the apps.
-- The laptop only measures while this tab is on screen.
+- The laptop only measures while this page or one of its cards is on screen.
 
-## Change the buttons
+## Change the layout
 
-In the window, next to **Buttons**, click **Change**. The phone follows right away.
+In the window, next to **Layout**, click **Edit**. You see your phone's screen, and your phone follows right away.
 
-- Drag a button to move it. Click it to rename or remove it.
-- **+** adds an app, a control, a website or a shortcut. For the last two, type it in the search field, such as
-  `youtube.com` or `ctrl+shift+t`. The apps you use most come first; that count comes from Windows and stays on the laptop.
+- **Move:** drag a button. Drop it on another page's name to move it there.
+- **Resize:** drag its corner. Anything can be up to 4 wide and 4 high.
+- **Add:** drag from the list, or click. There are apps, controls and cards: what's playing, coding sessions, a clock,
+  sliders and live numbers. For a website or shortcut, type it in the search field, such as `youtube.com` or `ctrl+shift+t`.
+- **Pages:** **+** next to the names adds one.
 - **Layouts** are ready-made sets: Everyday, Most used apps, Music, Calls, Work, Browser and Slides. Your own
   arrangement is kept as **Your earlier buttons**, so you can try them freely.
 
-A new laptop starts with the Everyday layout, made from the apps it has.
+A new laptop starts with the Everyday layout, made from the apps it has. The apps you use most come first; that count comes
+from Windows and stays on the laptop.
 
 ### By hand
 
-The buttons are in `deck.json`, next to the app. Change it and save, and the phone updates within a second or two. It
-tells you if there is a mistake. Each button has a `label` and exactly one of these:
+The layout is in `deck.json`, next to the app. Change it and save, and the phone updates within a second or two. It
+tells you if there is a mistake. With one page it is a list of `buttons`, with more a list of `pages`, each with a `name`
+and its own `buttons`. Each button has a `label`, a `"size": "2x1"` if it is larger than one place, and exactly one of these:
 
 | Action | Example | What it does |
 | --- | --- | --- |
@@ -116,6 +134,7 @@ tells you if there is a mistake. Each button has a `label` and exactly one of th
 | `open` | `"open": "https://youtube.com"` | Opens a website, file or folder |
 | `text` | `"text": "Thanks!"` | Types text |
 | `do` | `"do": "mic"` | `play`, `next`, `previous`, `mute`, `mic`, `lock` or `call` |
+| `card` | `"card": "music"` | `music`, `sessions`, `volume`, `brightness`, `clock`, `processor`, `memory`, `graphics`, `disk`, `network` or `space` |
 
 For the other actions, `icon` can be any name in `web/icons.json`.
 
@@ -127,11 +146,11 @@ Names only have to match the beginning (for outputs, any part) of what Windows s
 The same app, made for macOS 12 and later. **It is not on the download page yet:** it opens and passes its tests on a
 Mac, but has not been used on a MacBook with a phone yet. This is how it will work.
 
-1. Open `Control-Deck.zip`, move **Control Deck** to Applications and open it. macOS stops it once, because it doesn't
+1. Open `Sidelap.zip`, move **Sidelap** to Applications and open it. macOS stops it once, because it doesn't
    come from a registered developer. Go to **System Settings > Privacy & Security**, scroll down and click **Open
    Anyway**.
 2. **Approve** the network you're on.
-3. **Let your phone press keys**: the window opens the right list in System Settings, where you turn on Control Deck.
+3. **Let your phone press keys**: the window opens the right list in System Settings, where you turn on Sidelap.
    After an update, remove it from that list and turn it on again if your phone's buttons stop working.
 4. **Scan the code** with your phone's camera.
 
@@ -139,7 +158,8 @@ Its icon is in the menu bar at the top. Click it to open the window or to quit.
 
 What is different:
 
-- **No volume per app.** macOS has none, so the Sound page shows the main volume and the outputs.
+- **No volume per app** and **no song titles.** macOS doesn't share either, so the Sound page shows the main volume, the
+  outputs, and play, next and previous.
 - **App buttons** bring back all windows of an open app, with the one you used last in front.
 - **Play/Pause** presses the media key, and macOS picks the player. After pausing, the phone can go on saying "Pause"
   for a while, because many apps keep their sound open.
@@ -147,7 +167,7 @@ What is different:
 - **Brightness** is for the MacBook's own screen.
 - **Networks** are shown by their router's address, such as "Wi-Fi (192.168.1.1)".
 - **The background** is Apple's standard picture if you use one of its moving wallpapers.
-- Its files are in `~/Library/Application Support/Control Deck`.
+- Its files are in `~/Library/Application Support/Sidelap`.
 
 Worth trying first on a real Mac: shortcuts such as Last app and Space left, typing a long text, call mode with Music or
 Spotify, and the menu bar icon.
@@ -165,4 +185,5 @@ and reopen the deck. If your phone has Reduce Transparency on, the glass becomes
 - **Anyone with your deck link on an approved network can control the laptop.** For a new link, quit the app, delete `data\key.txt`, open the app and scan the new code.
 - The connection is not encrypted, which is why networks need approval. In public, use your hotspot or the cable.
 - If you open the deck on your phone on a shared Wi-Fi, someone there could still see the link. It won't work for them there, but make a new link if you're worried.
+- The names of songs and coding sessions go to your phone and nowhere else.
 - If something goes wrong, look in `data\log.txt`. It never contains what you type.

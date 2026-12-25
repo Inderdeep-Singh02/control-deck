@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Control Deck</title>
+<title>Sidelap</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -93,10 +93,19 @@
   .muted .mark img { opacity: .4; }
   .muted output { color: #ffb4ae; }
 
+  /* ---- the Deck's pages, side by side */
+  #pages { flex: 1; min-height: 0; margin: 0 -14px -6px; display: flex; overflow: auto hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
+  #pages::-webkit-scrollbar { display: none; }
+  .page { flex: 0 0 100%; min-width: 0; padding: 0 14px 6px; scroll-snap-align: start; scroll-snap-stop: always; display: flex; flex-direction: column; gap: 12px; }
+  #dots { flex: none; display: flex; justify-content: center; margin: -6px 0; }
+  #dots button { padding: 6px 5px; }
+  #dots button::before { content: ''; display: block; width: 7px; height: 7px; border-radius: 4px; background: #ffffff66; transition: width .3s, background-color .3s; }
+  #dots button[aria-selected=true]::before { width: 18px; background: #fff; }
+
   /* ---- keys */
   /* fitKeys picks --cols and --key (a key's shorter side) from the space there is. */
-  #keys { --cols: 4; --key: 84px; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: minmax(var(--low, 0), 1fr); gap: var(--gap); margin: 0 -6px -6px; padding: 0 6px 6px; overflow-y: auto; scrollbar-width: none; }
-  #keys::-webkit-scrollbar, #sound::-webkit-scrollbar, #stats::-webkit-scrollbar { display: none; }
+  .keys { --cols: 4; --key: 84px; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: var(--row, 84px); align-content: start; gap: var(--gap); margin: 0 -6px -6px; padding: 0 6px 6px; overflow-y: auto; scrollbar-width: none; }
+  .keys::-webkit-scrollbar, #sound::-webkit-scrollbar, #stats::-webkit-scrollbar, #sessions::-webkit-scrollbar { display: none; }
   .key {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 4px;
     transition: background-color .2s, transform .35s cubic-bezier(.3, 1.6, .5, 1);
@@ -104,9 +113,10 @@
   .key:active { background: var(--bright); transform: scale(1.06); transition-duration: .08s; }
   .key svg, .key img { width: 30px; height: 30px; object-fit: contain; pointer-events: none; }
   .key span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--soft); }
-  #keys .key { gap: clamp(3px, var(--key) * .1, 12px); }
-  #keys .key svg, #keys .key img { width: clamp(24px, var(--key) * .36, 52px); height: clamp(24px, var(--key) * .36, 52px); }
-  #keys .key span { font-size: clamp(11.5px, var(--key) * .145, 16px); line-height: 1.3; }
+  .keys .key { gap: clamp(3px, var(--key) * .1, 12px); }
+  .keys .key svg, .keys .key img { width: clamp(24px, var(--key) * .36, 52px); height: clamp(24px, var(--key) * .36, 52px); }
+  .keys .key.large svg, .keys .key.large img { width: clamp(30px, var(--key) * .72, 96px); height: clamp(30px, var(--key) * .72, 96px); }
+  .keys .key span { font-size: clamp(11.5px, var(--key) * .145, 16px); line-height: 1.3; }
   .key.off { background: var(--off); }
   .key.live { background: var(--call); }
   .key.on { background: #ffffffe6; color: #14181e; }
@@ -115,6 +125,127 @@
   .key.done { animation: done .45s; }
   .key.open::before { content: ''; position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; border-radius: 3px; background: #fff; }
   @keyframes done { 0% { box-shadow: 0 0 0 2px #fff; } 100% { box-shadow: 0 0 0 2px transparent; } }
+
+  /* ---- cards: things on the Deck to look at. They arrange themselves by the room they get. */
+  .card { min-width: 0; min-height: 0; container-type: size; }
+  .card > .inside { height: 100%; }
+  .card.none .inside { opacity: .5; }
+  .level.card { height: auto; padding: 0; display: block; }
+  .level.card .inside { display: grid; grid-template: "mark output" auto "slider slider" auto / auto minmax(0, 1fr); align-content: center; align-items: center; padding: 0 14px; }
+  .level.card .inside > div { grid-area: slider; }
+  .level.card .mark { margin-left: -6px; }
+  .level.card output { font-size: 17px; font-weight: 600; }
+  @container (max-height: 88px) { .level.card .inside { grid-template: "mark slider output" auto / auto minmax(0, 1fr) auto; column-gap: 6px; } }
+  @container (max-height: 88px) and (max-width: 239px) { .level.card output { display: none; } }
+  .time.card .inside { display: grid; place-content: center; justify-items: center; line-height: 1.1; }
+  .time.card b { font-size: min(27cqw, 50cqh); font-weight: 300; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .time.card span { font-size: clamp(12px, min(8cqw, 16cqh), 24px); color: var(--soft); }
+  .tile.card { display: block; padding: 0; }
+  .tile.card .inside { display: grid; grid-template: "name now" auto "more now" auto "trend trend" minmax(0, 1fr) / minmax(0, 1fr) auto; padding: 11px 14px 12px; }
+  .tile.card svg { height: min(100%, 90px); }
+  @container (max-height: 82px) { .tile.card .inside { padding: 0 14px; align-content: center; grid-template-rows: auto auto; } .tile.card svg { display: none; } }
+
+  /* ---- what is playing */
+  .player { container-type: size; overflow: hidden; touch-action: pan-x pan-y; }
+  .player .haze { position: absolute; inset: -30px; background: center / cover; filter: blur(26px) saturate(1.4); opacity: 0; transition: opacity .5s; pointer-events: none; }
+  .player.covered .haze { opacity: .42; }
+  .player .inside { position: relative; height: 100%; display: grid; align-items: center; }
+  .player .art { grid-area: art; display: grid; place-items: center; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: #ffffff1f; color: var(--soft); }
+  .player .art svg { width: 45%; height: 45%; max-width: 64px; }
+  .player .art img { width: 100%; height: 100%; object-fit: cover; }
+  .player .song { grid-area: song; min-width: 0; }
+  .player .song > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player .title { font-weight: 600; font-size: 16px; }
+  .player .artist { font-size: 14px; color: var(--soft); }
+  .player .song > .from { display: none; gap: 12px; overflow-x: auto; text-overflow: clip; scrollbar-width: none; }
+  .player .from button { flex: none; padding: 5px 0; font-size: 12.500px; color: var(--soft); }
+  .player .from button:not(:only-child)[aria-pressed=true] { color: #fff; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+  .player .seek { grid-area: seek; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12.500px; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .player .seek.fixed .slider { pointer-events: none; }
+  .player .seek.fixed .lens { display: none; }
+  .player .slider { height: 32px; }
+  .player .slider .track { inset: 13.500px 0; }
+  .player .slider .lens { top: 6px; width: 30px; height: 20px; left: calc(var(--at, 0) * (100% - 30px)); }
+  .player .does { grid-area: does; display: flex; align-items: center; justify-content: center; gap: 4px; }
+  .player .does button { width: 46px; height: 46px; display: grid; place-items: center; padding: 0; border-radius: 23px; transition: background-color .2s, transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+  .player .does button:active { background: var(--bright); transform: scale(1.08); transition-duration: .08s; }
+  .player .does button:disabled { opacity: .35; pointer-events: none; }
+  .player .does svg { width: 25px; height: 25px; }
+  .player .does [data-does=play] { background: #ffffffe6; color: #14181e; }
+  .player .does [data-does=shuffle], .player .does [data-does=repeat] { color: #ffffffa6; }
+  .player .does [aria-pressed=true] { color: #fff; box-shadow: inset 0 0 0 1.500px #ffffff70; }
+  /* One key high: the cover, the song and Play. */
+  .player .inside { grid-template: "art song does" minmax(0, 1fr) / auto minmax(0, 1fr) auto; column-gap: 11px; padding: 0 12px; }
+  .player .art { width: min(56px, 100cqh - 20px); }
+  .player .seek, .player .does [data-does=shuffle], .player .does [data-does=repeat] { display: none; }
+  @container (max-width: 400px) { .player .does [data-does=previous] { display: none; } }
+  @container (max-width: 259px) {
+    .player .does [data-does=next] { display: none; }
+    .player .inside { column-gap: 9px; padding: 0 10px 0 13px; }
+    .player .art { display: none; }  /* its colours are all around anyway */
+    .player .does button { width: 40px; height: 40px; }
+    .player .title { font-size: 14px; }
+    .player .artist { font-size: 12.500px; }
+  }
+  /* A little higher: the buttons move below the song, which leaves its name more room. */
+  @container (min-height: 100px) {
+    .player .inside { grid-template: "art song" minmax(0, 1fr) "art does" auto / auto minmax(0, 1fr); column-gap: 14px; padding: 10px 14px 8px 12px; }
+    .player .art { width: auto; height: min(100cqh - 24px, 34cqw); }
+    .player .does { justify-content: space-evenly; }
+    .player .does [data-does=previous], .player .does [data-does=next] { display: grid; }
+  }
+  @container (max-width: 259px) and (min-height: 100px) {
+    .player .inside { grid-template: "song" minmax(0, 1fr) "does" auto / minmax(0, 1fr); padding: 10px 12px; }
+    .player .song { text-align: center; }
+  }
+  /* Narrow and two high. */
+  @container (max-width: 259px) and (min-height: 170px) {
+    .player .inside { grid-template: "art" minmax(0, 1fr) "song" auto "does" auto / minmax(0, 1fr); row-gap: 8px; padding: 12px; }
+    .player .art { display: grid; width: auto; height: 100%; max-width: 100%; justify-self: center; }
+  }
+  /* Room for everything. */
+  @container (min-width: 260px) and (min-height: 140px) {
+    .player .inside { grid-template: "art song" minmax(0, 1fr) "seek seek" auto "does does" auto / auto minmax(0, 1fr); column-gap: 14px; row-gap: 2px; padding: 14px 16px 10px; }
+    .player .art { height: min(100%, 45cqw); }
+    .player .seek { display: grid; }
+    .player .song > .from { display: flex; }
+    .player .does [data-does=shuffle], .player .does [data-does=repeat] { display: grid; }
+    .player .title { font-size: 17px; }
+  }
+  /* Tall: the cover gets the stage. */
+  @container (min-width: 260px) and (min-height: 370px) {
+    .player .inside { grid-template: "art" minmax(0, 1fr) "song" auto "seek" auto "does" auto / minmax(0, 1fr); row-gap: 10px; padding: 18px 20px 16px; }
+    .player .art { height: auto; width: min(100%, 100cqh - 232px); justify-self: center; border-radius: 18px; box-shadow: 0 10px 30px #0006; }
+    .player .title { font-size: 21px; }
+    .player .artist { font-size: 16px; }
+    .player .does button { width: 54px; height: 54px; border-radius: 27px; }
+    .player .does [data-does=play] { width: 66px; height: 66px; border-radius: 33px; }
+    .player .does svg { width: 30px; height: 30px; }
+  }
+
+  /* ---- coding sessions */
+  #sessions { overflow-y: auto; scrollbar-width: none; margin: 0 -6px; padding: 0 6px 6px; gap: 10px; }
+  #sessions > * { flex: none; }
+  #sessions p { padding: 14px 6px; color: var(--soft); font-size: 14px; }
+  .session { position: relative; display: grid; grid-template: "mark name when" auto "mark what what" auto / auto minmax(0, 1fr) auto; column-gap: 12px; align-items: center; width: 100%; text-align: left; }
+  #sessions .session { padding: 13px 16px 14px; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+  #sessions .session:active { background: var(--bright); transform: scale(1.02); }
+  .session i { grid-area: mark; width: 11px; height: 11px; border-radius: 6px; background: #ffffff70; }
+  .session b { grid-area: name; font-weight: 600; font-size: 15px; }
+  .session b, .session span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session span { grid-area: what; font-size: 13px; color: var(--soft); }
+  .session small { grid-area: when; font-size: 12.500px; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .session.waiting i { background: #ffb03a; }
+  .session.waiting span { color: #ffd391; }
+  .session.working i { background: #5ab4ff; animation: work 1.8s ease-in-out infinite; }
+  @keyframes work { 50% { opacity: .35; } }
+  .sessions.card { text-align: left; }
+  .sessions.card .inside { padding: 11px 14px; display: flex; flex-flow: column wrap; align-content: start; gap: 9px 20px; overflow: hidden; }  /* wrapping hides a row that would be cut in half */
+  .sessions.card .inside > * { width: 100%; }
+  .sessions.card h2 { flex: none; font-size: 13px; font-weight: 500; color: var(--soft); }
+  .sessions.card .session { flex: none; }
+  @container (max-height: 91px) { .sessions.card .session { display: none; } .sessions.card .inside { justify-content: center; } .sessions.card h2 { font-size: 15px; color: #fff; } }
+  .badge { position: absolute; top: 3px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ffb03a; color: #241500; font: 600 11px/17px -apple-system, "Segoe UI", system-ui, sans-serif; text-align: center; }
 
   /* ---- open apps that have no key */
   #open { flex: none; display: flex; gap: 8px; margin: 0 -14px -6px; padding: 0 14px 6px; overflow-x: auto; scrollbar-width: none; }
@@ -127,6 +258,7 @@
   /* ---- sound */
   #sound { overflow-y: auto; scrollbar-width: none; margin: 0 -6px; padding: 0 6px 6px; width: auto; }
   #sound > * { flex: none; }
+  #sound .player { height: 184px; }
   #outputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--gap); }
   #outputs .key { height: 84px; }
   #calls { padding: 12px 16px; text-align: left; font-size: 14px; }
@@ -190,7 +322,7 @@
   /* ---- tabs: one lens slides along the bar and magnifies what is under it */
   nav { grid-area: nav; --count: 4; --tab: 0; margin-top: 12px; height: 62px; border-radius: 31px !important; transition: --tab .45s cubic-bezier(.3, 1.25, .5, 1); }
   .tabs { position: absolute; inset: 4px; display: grid; grid-template-columns: repeat(var(--count), 1fr); }
-  .tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; font-size: 11px; color: var(--soft); border-radius: 27px; }
+  .tabs button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; font-size: 11px; color: var(--soft); border-radius: 27px; }
   .tabs svg { width: 24px; height: 24px; }
   nav > .tabs {
     --from: calc(var(--tab) * 100% / var(--count)); --to: calc((var(--tab) + 1) * 100% / var(--count));
@@ -219,8 +351,9 @@
   /* ---- short and upright: small phones, or a browser with a lot of its own bars */
   @media (orientation: portrait) and (max-height: 640px) {
     header { padding-bottom: 8px; }
-    main > section { gap: 10px; }
+    main > section, .page { gap: 10px; }
     .level { height: 40px; }
+    #sound .player { height: 172px; }
     nav { height: 54px; margin-top: 10px; }
     #open button { height: 36px; }
     #outputs .key { height: 66px; }
@@ -231,7 +364,7 @@
     :root { --gap: 8px; --round: 18px; }
     body { grid-template: "nav problem" auto "nav main" minmax(0, 1fr) / clamp(66px, 8.6vw, 74px) minmax(0, 1fr); column-gap: 12px; }
     header { display: none; }
-    main > section { gap: 8px; }
+    main > section, .page { gap: 8px; }
     nav { margin: 0; height: 100%; max-height: 300px; align-self: center; }
     .tabs { grid-template-columns: none; grid-template-rows: repeat(var(--count), minmax(0, 1fr)); }
     .tabs svg { width: 22px; height: 22px; }
@@ -241,10 +374,12 @@
     .level { height: 40px; }
     #deck .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 0 12px; }
     /* Long pages run on under the home bar, so they end at the edge of the screen. */
-    #sound, #stats { height: calc(100% + max(10px, env(safe-area-inset-bottom))); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
-    #sound:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto 1fr; align-items: start; }
-    #sound #mixer { grid-column: 2; grid-row: 1 / 5; }
+    #sound, #stats, #sessions { height: calc(100% + max(10px, env(safe-area-inset-bottom))); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+    #sound:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr; align-items: start; }
+    #sound #mixer { grid-column: 2; grid-row: 1 / 6; }
+    #sound .player { height: 164px; }
     #outputs .key { height: 74px; }
+    #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; }
     #open button { height: 34px; }
     #stats:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
     #mouse:not([hidden]) { display: grid; grid-template: "type pad" auto "row pad" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.25fr); column-gap: 12px; }
@@ -263,13 +398,13 @@
 
   /* ---- on its side in a browser: every bit of height is needed for the keys */
   @media (orientation: landscape) and (max-height: 340px) {
-    #deck:not([hidden]) { display: grid; grid-template: "levels open" auto "keys keys" minmax(0, 1fr) / minmax(0, 1fr) auto; }
-    #deck .panel { grid-area: levels; }
-    #deck:has(> #open[hidden]) .panel { grid-column: 1 / 3; }
-    #keys { grid-area: keys; }
-    #open { grid-area: open; margin: -4px 0; padding: 4px 0; max-width: 192px; }
+    /* Open apps shrink to their pictures, beside the sliders. */
+    #deck { position: relative; }
+    #open { position: absolute; top: 0; right: 0; margin: 0; padding: 0; width: 184px; }
     #open button { width: 40px; height: 40px; padding: 0; justify-content: center; }
     #open span { display: none; }
+    #deck:has(> #open:not([hidden])) .panel { margin-right: 194px; }
+    #deck:has(> #open:not([hidden])) .page:not(:has(> .panel)) { padding-top: 48px; }
   }
 
   /* ---- tablets, unfolded phones and computers */
@@ -278,7 +413,9 @@
     body { padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); justify-items: center; }
     header, main, #problem { width: 100%; max-width: 1080px; }
     header { font-size: 15px; padding-bottom: 14px; }
-    main > section { gap: 16px; }
+    main > section, .page { gap: 16px; }
+    #sound .player { height: 210px; }
+    .player .title { font-size: 19px; }
     .panel { padding: 8px 20px; }
     .level { height: 52px; gap: 14px; }
     #deck .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
@@ -293,8 +430,9 @@
   }
   /* Wide enough for two columns. */
   @media (min-width: 900px) and (min-height: 521px) {
-    #sound:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto 1fr; align-items: start; }
-    #sound #mixer { grid-column: 2; grid-row: 1 / 5; }
+    #sound:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr; align-items: start; }
+    #sound #mixer { grid-column: 2; grid-row: 1 / 6; }
+    #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; }
   }
   @media (prefers-reduced-transparency: reduce) { .glass, .slider .lens { background-color: #2a3440; -webkit-backdrop-filter: none; backdrop-filter: none; } #wall { background: #0b0e13; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01s !important; } .key:active, #call:active { transform: none; } }
@@ -302,13 +440,13 @@
 </head>
 <body class="offline">
 <div id="wall"></div>
-<header><span id="name">Control Deck</span><span id="battery"></span></header>
+<header><span id="name">Sidelap</span><span id="battery"></span></header>
 <div id="problem" role="status" hidden></div>
 
 <main>
   <section id="deck" role="tabpanel" aria-label="Deck">
-    <div class="panel glass" id="levels"></div>
-    <div id="keys"></div>
+    <div id="pages"></div>
+    <div id="dots" role="tablist" aria-label="Pages" hidden></div>
     <div id="open" role="group" aria-label="Open apps" hidden></div>
   </section>
 
@@ -321,6 +459,8 @@
     </button>
     <div class="panel glass" id="mixer" aria-label="Volume mixer"><p>Apps appear here while they have sound open.</p></div>
   </section>
+
+  <section id="sessions" role="tabpanel" aria-label="Sessions" hidden></section>
 
   <section id="stats" role="tabpanel" aria-label="Stats" hidden>
     <p id="waiting">Reading the laptop's numbers…</p>
@@ -348,6 +488,7 @@
   <div class="tabs" role="tablist">
     <button role="tab" data-tab="deck"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>Deck</button>
     <button role="tab" data-tab="sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v9m0 4v3M12 4v3m0 4v9M18 4v9m0 4v3"/><circle cx="6" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="18" cy="15" r="2"/></svg>Sound</button>
+    <button role="tab" data-tab="sessions" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4.500 4L8 16M16 8l4.500 4-4.500 4M13.500 5l-3 14"/></svg>Sessions<i class="badge" hidden></i></button>
     <button role="tab" data-tab="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h4l3-8 4 14 3-6h4"/></svg>Stats</button>
     <button role="tab" data-tab="mouse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 14 6-6 2.500L10.500 19z"/></svg>Trackpad</button>
   </div>
@@ -386,7 +527,7 @@ function connect() {
     if (message.t === 'deck') {
       if (page && page !== message.page) return location.reload();  // the deck was updated
       page = message.page;
-      setOnline(true); showDeck(message); wantStats();
+      setOnline(true); showDeck(message); wantStats(); roomTold = ''; tellRoom();
     }
     else if (message.t === 'stats') showStats(message);
     else if (message.t === 'state') showState(message);
@@ -407,7 +548,7 @@ function setOnline(online) {
   endTouch();
   // A quick reconnect needs no message. These run once, however often it tries again.
   slowTimer ||= setTimeout(() => { linkSays('Connecting'); document.body.classList.add('slow'); }, 500);
-  downTimer ||= setTimeout(() => linkSays("Can't reach the laptop. Is Control Deck open, and are both on the same network?"), 5000);
+  downTimer ||= setTimeout(() => linkSays("Can't reach the laptop. Is Sidelap open, and are both on the same network?"), 5000);
 }
 const linkSays = text => $('link').querySelector('span').textContent = text;
 
@@ -428,50 +569,161 @@ function toast(text) {
 }
 
 // ------------------------------------------------------------------- deck
+let pageNow = 0, cards = [];
+const pages = () => [...$('pages').children];
+
 function showDeck(message) {
   callOutput = message.callOutput; version = message.version; deckProblem = message.problem;
   $('name').textContent = message.name; showProblem(deckProblem);
-  $('keys').replaceChildren(...message.buttons.map((button, id) => {
-    const key = document.createElement('button');
-    key.className = 'key glass';
-    if (button.do) key.dataset.do = button.do;
-    key.dataset.label = button.label;
-    key.innerHTML = icon(button.icon);
-    if (button.app && !button.icon) {
-      const image = new Image();
-      image.alt = ''; image.draggable = false;
-      image.onload = () => key.querySelector('svg')?.replaceWith(image);
-      image.src = `app/${id}.png?v=${version}`;
+  let last = 0;
+  cards = [];
+  $('pages').replaceChildren(...message.pages.map(({ name, sliders, buttons }) => {
+    const page = document.createElement('div'), keys = document.createElement('div');
+    page.className = 'page'; keys.className = 'keys';
+    page.setAttribute('role', 'group'); page.setAttribute('aria-label', name);
+    if (sliders) {
+      const panel = document.createElement('div'), levels = [new Level('volume', 'Volume', 'sound', muteAll), new Level('brightness', 'Screen brightness', 'sun')];
+      panel.className = 'panel glass';
+      panel.append(...levels.map(level => level.element));
+      cards.push(...levels);
+      page.append(panel);
     }
-    const label = document.createElement('span');
-    label.textContent = button.label;
-    key.append(label);
-    key.onclick = () => send({ t: 'press', id, version });
-    return key;
+    keys.append(...buttons.map(button => makeKey(button, last++)));
+    keys.sizes = buttons.map(({ w, h }) => ({ w, h }));
+    page.append(keys);
+    return page;
   }));
-  fitKeys();
-  showState(state);
+  $('dots').hidden = message.pages.length < 2;
+  $('dots').replaceChildren(...message.pages.map(({ name }, index) => {
+    const dot = document.createElement('button');
+    dot.setAttribute('role', 'tab'); dot.setAttribute('aria-label', name);
+    dot.onclick = () => $('pages').scrollTo({ left: index * $('pages').clientWidth, behavior: 'smooth' });
+    return dot;
+  }));
+  for (const page of pages()) sizes.observe(page.querySelector('.keys'));
+  pageNow = Math.min(pageNow, message.pages.length - 1);
+  backToPage(); fitKeys(); showState(state);
+}
+
+// Things to look at. Each has show(state), and those with stats also add(reading).
+const CARDS = {
+  music: () => new Player('card'),
+  sessions: () => new Sessions(),
+  volume: () => new Level('volume', 'Volume', 'sound', muteAll, true),
+  brightness: () => new Level('brightness', 'Screen brightness', 'sun', null, true),
+  clock: () => new Clock(),
+  space: () => ({ element: document.createElement('div') }),
+};
+
+function makeKey(button, id) {
+  if (button.card) {
+    const card = CARDS[button.card]?.() || new Tile(button.label, null, 0, button.card);
+    card.element.dataset.id = id;
+    cards.push(card);
+    return card.element;
+  }
+  const key = document.createElement('button');
+  key.dataset.id = id;
+  key.className = `key glass${button.w > 1 && button.h > 1 ? ' large' : ''}`;
+  if (button.do) key.dataset.do = button.do;
+  key.dataset.label = button.label;
+  key.innerHTML = icon(button.icon);
+  if (button.app && !button.icon) {
+    const image = new Image();
+    image.alt = ''; image.draggable = false;
+    image.onload = () => key.querySelector('svg')?.replaceWith(image);
+    image.src = `app/${id}.png?v=${version}`;
+  }
+  const label = document.createElement('span');
+  label.textContent = button.label;
+  key.append(label);
+  key.onclick = () => send({ t: 'press', id, version });
+  return key;
+}
+
+$('pages').addEventListener('scroll', () => {
+  const now = Math.round($('pages').scrollLeft / Math.max(1, $('pages').clientWidth));
+  if (now === pageNow || !pages()[now]) return;
+  pageNow = now;
+  try { localStorage.setItem('page', now); } catch {}
+  markDot(); wantStats();
+}, { passive: true });
+const markDot = () => [...$('dots').children].forEach((dot, index) => dot.setAttribute('aria-selected', index === pageNow));
+function backToPage() { $('pages').scrollLeft = pageNow * $('pages').clientWidth; markDot(); }
+try { pageNow = Math.max(0, +localStorage.getItem('page') || 0); } catch {}
+
+// Puts each thing in the first place it fits. The same as src/grid.rs, which the editor on the laptop uses.
+function pack(cols, sizes) {
+  const taken = [], free = (row, col, w, h) => {
+    for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) if (taken[r]?.[c]) return false;
+    return true;
+  };
+  let rows = 0;
+  const places = sizes.map(({ w, h }) => {
+    w = Math.min(w, cols);
+    for (let slot = 0; ; slot++) {
+      const col = slot % cols, row = Math.floor(slot / cols);
+      if (col + w > cols || !free(row, col, w, h)) continue;
+      for (let r = row; r < row + h; r++) for (let c = col; c < col + w; c++) (taken[r] ||= [])[c] = true;
+      rows = Math.max(rows, row + h);
+      return { col, row, w, h };
+    }
+  });
+  return { places, rows };
+}
+// The number of columns that makes everything largest without scrolling, and how high a row is then.
+function arrange(wide, high, gap, sizes) {
+  const least = Math.max(1, Math.ceil((wide + gap) / (200 + gap)), ...sizes.map(size => size.w));
+  const most = Math.max(least, sizes.reduce((sum, size) => sum + size.w, 0));
+  let best = null;
+  for (let cols = least; cols <= most; cols++) {
+    const rows = Math.max(1, pack(cols, sizes).rows), w = (wide - gap * (cols - 1)) / cols, h = Math.min(190, (high - gap * (rows - 1)) / rows);
+    if (best && w < 62) break;
+    // Too low to press: the page scrolls instead, with keys of a comfortable size.
+    const fits = h >= 52, score = fits ? 1000 + Math.min(w, h * 1.2) : Math.min(w, 80) - Math.abs(w - 80) / 10;
+    if (!best || score > best.score) best = { score, cols, row: fits ? h : 60 };
+  }
+  return best;
 }
 
 // Whatever the screen and however many keys: the columns that make the keys largest without scrolling.
 function fitKeys() {
-  const keys = $('keys'), count = keys.childElementCount, gap = parseFloat(getComputedStyle(keys).columnGap) || 0;
-  const wide = keys.clientWidth - 12, high = keys.clientHeight - 6;  // minus its padding
-  if (!count || wide <= 0) return;
-  let best = null;
-  for (let cols = Math.min(2, count); cols <= count; cols++) {
-    const rows = Math.ceil(count / cols), w = (wide - gap * (cols - 1)) / cols, h = (high - gap * (rows - 1)) / rows;
-    if (best && w < 62) break;
-    // Too low to press: the page scrolls instead, with keys of a comfortable size.
-    const fits = h >= 52, score = fits ? 1000 + Math.min(w, h * 1.2) : Math.min(w, 80) - Math.abs(w - 80) / 10;
-    if (!best || score > best.score) best = { score, cols, low: fits ? '0px' : '60px', key: fits ? Math.min(w, h) : Math.min(w, 68) };
-  }
-  keys.style.setProperty('--cols', best.cols); keys.style.setProperty('--low', best.low); keys.style.setProperty('--key', `${best.key.toFixed(1)}px`);
+  for (const page of pages()) fitPage(page.querySelector('.keys'));
+  tellRoom();
 }
-new ResizeObserver(fitKeys).observe($('keys'));
+function fitPage(keys) {
+  const { sizes } = keys, gap = parseFloat(getComputedStyle(keys).columnGap) || 0;
+  const wide = keys.clientWidth - 12, high = keys.clientHeight - 6;  // minus its padding
+  if (!sizes.length || wide <= 0) return;
+  const { cols, row } = arrange(wide, high, gap, sizes), width = (wide - gap * (cols - 1)) / cols;
+  pack(cols, sizes).places.forEach(({ col, row, w, h }, index) =>
+    keys.children[index].style.gridArea = `${row + 1} / ${col + 1} / span ${h} / span ${w}`);
+  keys.style.setProperty('--cols', cols); keys.style.setProperty('--row', `${row.toFixed(2)}px`); keys.style.setProperty('--key', `${Math.min(width, row).toFixed(1)}px`);
+}
+const sizes = new ResizeObserver(fitKeys);
+new ResizeObserver(backToPage).observe($('pages'));  // turning the phone keeps the page
 
+// The editor on the laptop shows the page as it looks on this very screen.
+let roomTold = '', roomTimer;
+function tellRoom() {
+  clearTimeout(roomTimer);
+  roomTimer = setTimeout(measureRoom, 400);  // once everything has its place
+}
+function measureRoom() {
+  const page = pages()[0], box = page?.getBoundingClientRect();
+  if (!box?.width || document.body.classList.contains('typing')) return;
+  const style = getComputedStyle(page), strip = document.querySelector('.page > .panel');
+  const room = {
+    w: Math.round(box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)), h: Math.round(box.height - 6),
+    sliders: Math.round((strip?.offsetHeight || (box.width > box.height ? 50 : 102)) + parseFloat(style.rowGap)),
+    gap: parseFloat(getComputedStyle(page.querySelector('.keys')).columnGap) || 10,
+  };
+  if (JSON.stringify(room) !== roomTold && send({ t: 'room', ...room })) roomTold = JSON.stringify(room);
+}
+
+const keyOf = id => $('pages').querySelector(`.key[data-id="${id}"]`);
 function flash(id) {
-  const key = $('keys').children[id];
+  const key = keyOf(id);
   if (!key) return;
   key.classList.remove('done'); void key.offsetWidth; key.classList.add('done');
 }
@@ -480,19 +732,20 @@ function showState(message) {
   state = message;
   const { battery, muted, micMuted, call, apps = [], outputs = [], callsElsewhere } = state;
   $('battery').textContent = battery ? `${battery.percent}%${battery.charging ? ' charging' : ''}` : '';
-  for (const level of fixed) level.show(state[level.name], level.name === 'volume' && muted);
+  if (message.now) skew = message.now - Date.now();
+  for (const card of [...cards, ...fixed]) card.show?.(state[card.name], card.name === 'volume' && muted);
   for (const [action, off, name] of [['mute', muted, 'sound'], ['mic', micMuted, 'mic']])
-    for (const key of $('keys').querySelectorAll(`[data-do="${action}"]`)) {
+    for (const key of $('pages').querySelectorAll(`[data-do="${action}"]`)) {
       key.classList.toggle('off', !!off);
       key.setAttribute('aria-pressed', !!off);
       key.querySelector('svg').outerHTML = icon(off ? `${name}-off` : name);
       key.querySelector('span').textContent = key.dataset.label + (off ? ' off' : '');
     }
-  for (const key of $('keys').querySelectorAll('[data-do="play"]')) {
+  for (const key of $('pages').querySelectorAll('[data-do="play"]')) {
     key.querySelector('svg').outerHTML = icon(state.playing ? 'pause' : 'play');
     key.querySelector('span').textContent = state.playing ? 'Pause' : key.dataset.label;
   }
-  for (const key of $('keys').querySelectorAll('[data-do="call"]')) {
+  for (const key of $('pages').querySelectorAll('[data-do="call"]')) {
     key.classList.toggle('live', !!call);
     key.setAttribute('aria-pressed', !!call);
   }
@@ -500,12 +753,13 @@ function showState(message) {
   showOutputs(outputs, callsElsewhere);
   showCall(call);
   showApps(apps);
+  showSessions(state.sessions);
 }
 
 // A dot on the keys of open apps, and a row for those without a key.
 let othersShown = '';
 function showOpen({ deck = [], others = [] } = {}) {
-  [...$('keys').children].forEach((key, id) => key.classList.toggle('open', deck.includes(id)));
+  for (const key of $('pages').querySelectorAll('.key')) key.classList.toggle('open', deck.includes(+key.dataset.id));
   const now = JSON.stringify(others);
   if (now === othersShown) return;
   othersShown = now;
@@ -584,8 +838,8 @@ function showApps(apps) {
 
 // Sliders follow how far the finger moves, not where it lands, so a stray tap can't blast the volume.
 class Level {
-  constructor(name, title, mark, onMark) {
-    this.name = name; this.value = 0; this.busyUntil = 0;
+  constructor(name, title, mark, onMark, isCard) {
+    this.isCard = isCard; this.name = name; this.value = 0; this.busyUntil = 0;
     this.element = document.createElement('div');
     this.element.className = 'level';
     this.element.innerHTML = `<${onMark ? 'button' : 'span'} class="mark">${icon(mark)}</${onMark ? 'button' : 'span'}>
@@ -595,6 +849,13 @@ class Level {
     this.mark.onclick = onMark;
     this.output = this.element.querySelector('output');
     this.title = title;
+    if (isCard) {
+      const inside = document.createElement('div');
+      inside.className = 'inside';
+      inside.append(...this.element.childNodes);
+      this.element.append(inside);
+      this.element.classList.add('card', 'glass');
+    }
     const slider = this.slider = this.element.querySelector('.slider');
     slider.setAttribute('aria-label', title);
     if (name.startsWith('app:')) {
@@ -626,7 +887,8 @@ class Level {
     this.queued = setTimeout(() => { this.queued = null; send({ t: 'set', k: this.name, v: this.value }); }, 33);
   }
   show(value, muted) {
-    this.element.hidden = value == null;
+    this.element.hidden = value == null && !this.isCard;
+    this.element.classList.toggle('none', value == null);
     this.element.classList.toggle('muted', !!muted);
     if (this.mark.onclick) this.mark.setAttribute('aria-label', `${muted ? 'Unmute' : 'Mute'} ${this.title}`);
     if (this.name !== 'brightness' && this.mark.querySelector('svg') && this.wasMuted !== !!muted)
@@ -643,14 +905,220 @@ class Level {
   }
 }
 const muteAll = () => send({ t: 'mute' });
-const fixed = [new Level('volume', 'Volume', 'sound', muteAll), new Level('brightness', 'Screen brightness', 'sun'),
-               new Level('volume', 'Main volume', 'sound', muteAll)];
-$('levels').append(fixed[0].element, fixed[1].element);
-$('mixer').prepend(fixed[2].element);
+
+// ------------------------------------------------------------- what is playing
+let skew = 0;  // how far the laptop's clock is ahead of the phone's
+let chosen = null;  // a player the person picked, while it is there
+const minutes = ms => {
+  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`;
+};
+
+class Player {
+  constructor(kind) {
+    this.element = document.createElement('div');
+    this.element.className = `player glass ${kind}`;
+    const button = (does, label, sign) => `<button data-does="${does}" aria-label="${label}">${icon(sign)}</button>`;
+    this.element.innerHTML = `<div class="haze"></div><div class="inside"><div class="art">${icon('note')}</div>
+      <div class="song"><div class="from"></div><b class="title"></b><span class="artist"></span></div>
+      <div class="seek"><span></span><div class="slider" role="slider" tabindex="0" aria-label="Position in the song" aria-valuemin="0">
+        <div class="track"><i></i></div><div class="lens"></div></div><span></span></div>
+      <div class="does">${button('shuffle', 'Shuffle', 'shuffle')}${button('previous', 'Previous', 'previous')}${button('play', 'Play', 'play')}${button('next', 'Next', 'next')}${button('repeat', 'Repeat', 'repeat')}</div></div>`;
+    this.part = name => this.element.querySelector(name);
+    for (const does of this.element.querySelectorAll('[data-does]')) does.onclick = () => this.act(does.dataset.does);
+    const slider = this.part('.slider');
+    slider.onpointerdown = event => {
+      slider.setPointerCapture(event.pointerId);
+      this.held = { x: event.clientX, from: this.position(), to: null };
+      slider.classList.add('held');
+    };
+    slider.onpointermove = event => {
+      if (!this.held || !this.song?.length) return;
+      const to = this.held.from + (event.clientX - this.held.x) / (slider.clientWidth - 30) * this.song.length;
+      this.held.to = Math.max(0, Math.min(this.song.length, to));
+      this.tick();
+    };
+    slider.onpointerup = slider.onpointercancel = event => {
+      const to = this.held?.to;
+      this.held = null; slider.classList.remove('held');
+      if (to != null && event.type === 'pointerup') this.seek(to); else this.tick();
+    };
+    slider.onkeydown = event => {
+      const step = { ArrowRight: 5000, ArrowUp: 5000, ArrowLeft: -5000, ArrowDown: -5000 }[event.key];
+      if (step && this.song?.length) { event.preventDefault(); this.seek(Math.max(0, Math.min(this.song.length, this.position() + step))); }
+    };
+  }
+  // What was just asked for counts until the laptop has caught up.
+  expect(change) { this.hope = { ...change, id: this.song.id, title: this.song.title, until: Date.now() + 1600 }; this.show(); }
+  seek(to) {
+    send({ t: 'music', id: this.song.id, do: 'seek', v: Math.round(to) });
+    this.expect({ position: to, at: Date.now() + skew });
+  }
+  act(does) {
+    if (!this.song) return does === 'play' && send({ t: 'key', k: 'playpause' });
+    if (send({ t: 'music', id: this.song.id, do: does }) && does === 'play')
+      this.expect({ playing: !this.song.playing, position: this.position(), at: Date.now() + skew });
+  }
+  position() {
+    const { position = 0, at, playing, speed = 1, length } = this.song || {};
+    const now = playing && at ? position + (Date.now() + skew - at) * speed : position;
+    return Math.max(0, Math.min(length || Infinity, now));
+  }
+  show() {
+    const players = state.music || [];
+    if (!players.some(player => player.id === chosen)) chosen = null;
+    let song = players.find(player => player.id === chosen) || players[0];
+    if (this.hope && song && (Date.now() > this.hope.until || this.hope.id !== song.id || this.hope.title !== song.title)) this.hope = null;
+    if (this.hope && song) song = { ...song, ...this.hope };
+    this.song = song;
+    if (this.element.classList.contains('fixed')) this.element.hidden = !song;
+    // A Mac only says whether something plays, not what.
+    const title = !song ? 'Nothing is playing' : song.title || song.app || (song.playing ? 'Playing' : 'Paused');
+    this.part('.title').textContent = title;
+    this.part('.artist').textContent = song ? [song.artist, song.album].filter(text => text && text !== title).join(' · ') : 'Songs and videos appear here.';
+    const from = JSON.stringify(players.map(player => [player.id, player.app, player.id === song?.id]));
+    if (from !== this.from) {
+      this.from = from;
+      this.part('.from').replaceChildren(...players.filter(player => player.app).map(player => {
+        const button = document.createElement('button');
+        button.textContent = player.app;
+        button.setAttribute('aria-pressed', player.id === song.id);
+        button.onclick = () => { chosen = player.id; for (const card of [...cards, ...fixed]) if (card instanceof Player) card.show(); };
+        return button;
+      }));
+    }
+    if (this.cover !== (song?.cover || null)) this.showCover(song?.cover || null);
+    const button = does => this.part(`[data-does=${does}]`);
+    const sign = (does, name) => { if (button(does).sign !== name) { button(does).innerHTML = icon(name); button(does).sign = name; } };
+    sign('play', song?.playing ? 'pause' : 'play'); button('play').setAttribute('aria-label', song?.playing ? 'Pause' : 'Play');
+    sign('repeat', song?.repeat === 'song' ? 'repeat-one' : 'repeat');
+    button('next').disabled = !song?.next; button('previous').disabled = !song?.previous;
+    button('shuffle').disabled = song?.shuffle == null; button('shuffle').setAttribute('aria-pressed', !!song?.shuffle);
+    button('repeat').disabled = song?.repeat == null; button('repeat').setAttribute('aria-pressed', !!song?.repeat && song.repeat !== 'off');
+    this.part('.seek').classList.toggle('fixed', !song?.seek);
+    this.part('.seek').style.visibility = song?.length ? '' : 'hidden';
+    this.tick();
+  }
+  showCover(cover) {
+    this.cover = cover;
+    const clear = () => { this.element.classList.remove('covered'); this.part('.art').innerHTML = icon('note'); };
+    if (!cover) return clear();
+    const image = new Image(), address = `cover/${cover}`;
+    image.alt = ''; image.draggable = false;
+    // The old one stays until the new one is here.
+    image.onload = () => {
+      if (this.cover !== cover) return;
+      this.part('.art').replaceChildren(image);
+      this.part('.haze').style.backgroundImage = `url(${address})`;
+      this.element.classList.add('covered');
+    };
+    image.onerror = () => this.cover === cover && clear();
+    image.src = address;
+  }
+  tick() {
+    if (!this.song?.length) return;
+    const at = this.held?.to ?? this.position(), [begin, end] = this.element.querySelectorAll('.seek > span'), slider = this.part('.slider');
+    begin.textContent = minutes(at); end.textContent = minutes(this.song.length);
+    slider.style.setProperty('--at', (at / this.song.length).toFixed(4));
+    slider.setAttribute('aria-valuemax', Math.round(this.song.length / 1000));
+    slider.setAttribute('aria-valuenow', Math.round(at / 1000)); slider.setAttribute('aria-valuetext', minutes(at));
+  }
+}
+
+class Clock {
+  constructor() {
+    this.element = document.createElement('div');
+    this.element.className = 'time card glass';
+    this.element.innerHTML = '<div class="inside"><b></b><span></span></div>';
+    this.tick();
+  }
+  tick() {
+    const now = new Date(), [time, day] = this.element.querySelector('.inside').children;
+    // Without AM and PM, which would make it a lot smaller.
+    time.textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[ap]\.?m\.?/i, '');
+    day.textContent = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+}
+setInterval(() => {
+  if (document.hidden) return;
+  for (const card of [...cards, ...fixed]) if (card instanceof Clock || card.song?.playing) card.tick();
+}, 500);
+
+const fixed = [new Player('fixed'), new Level('volume', 'Main volume', 'sound', muteAll)];
+$('sound').prepend(fixed[0].element);
+$('mixer').prepend(fixed[1].element);
+
+// ------------------------------------------------------------ coding sessions
+const ago = ms => {
+  const minutes = Math.floor((Date.now() + skew - ms) / 60000);
+  return minutes < 1 ? 'now' : minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`;
+};
+const doing = session => session.status === 'waiting' ? session.why || 'Waiting for you' : session.status === 'working' ? 'Working' : 'Done';
+
+function sessionRow(session, kind) {
+  const row = document.createElement(kind);
+  row.className = `session ${session.status}`;
+  row.innerHTML = '<i></i><b></b><small></small><span></span>';
+  row.querySelector('b').textContent = session.name || session.tool;
+  row.querySelector('small').textContent = session.since ? ago(session.since) : '';
+  row.querySelector('span').textContent = [doing(session), session.folder !== session.name && session.folder, session.tool].filter(Boolean).join(' · ');
+  return row;
+}
+
+// On the Deck: all of them if there is room, or else how many wait.
+class Sessions {
+  constructor() {
+    this.element = document.createElement('button');
+    this.element.className = 'sessions card glass';
+    this.element.innerHTML = '<div class="inside"></div>';
+    this.element.onclick = () => state.sessions && openTab('sessions');
+  }
+  show() {
+    const all = state.sessions || [], many = status => all.filter(session => session.status === status).length;
+    const title = document.createElement('h2');
+    title.textContent = many('waiting') ? `${many('waiting')} waiting for you` : many('working') ? `${many('working')} working` : all.length ? 'All done' : 'No coding sessions';
+    this.element.firstChild.replaceChildren(title, ...all.map(session => sessionRow(session, 'div')));
+  }
+}
+
+let sessionsShown = '', before = null;
+function showSessions(all) {
+  if (all === undefined) return;  // the laptop hasn't said yet
+  // Only laptops that have such tools get the page.
+  showTab('sessions', !!all);
+  const waiting = (all || []).filter(session => session.status === 'waiting').length;
+  for (const badge of document.querySelectorAll('.badge')) { badge.hidden = !waiting; badge.textContent = waiting; }
+  if (!all) return;
+  for (const session of all) {
+    const was = before?.get(session.id);
+    if (!was || was === session.status || !$('sessions').hidden) continue;
+    if (session.status === 'waiting') toast(`${session.name}: ${doing(session).toLowerCase()}`);
+    else if (was === 'working') toast(`${session.name} is done`);
+  }
+  if (state.now) before = new Map(all.map(session => [session.id, session.status]));
+  const now = JSON.stringify(all.map(session => [session, session.since && ago(session.since)]));
+  if (now === sessionsShown) return;
+  sessionsShown = now;
+  if (!all.length) {
+    const none = document.createElement('p');
+    none.textContent = 'No coding sessions are open. Claude Code and Codex appear here when they are.';
+    return $('sessions').replaceChildren(none);
+  }
+  $('sessions').replaceChildren(...all.map(session => {
+    const row = sessionRow(session, 'button');
+    row.classList.add('glass');
+    if (session.window) row.onclick = () => send({ t: 'session', id: session.id });
+    return row;
+  }));
+}
+setInterval(() => document.hidden || showSessions(state.sessions), 20000);  // the times move on
 
 // ------------------------------------------------------------------ stats
 // The laptop only measures while this tab is on screen.
-function wantStats() { send({ t: 'stats', on: !$('stats').hidden && !document.hidden }); }
+function wantStats() {
+  const page = pages()[pageNow], onDeck = !$('deck').hidden && !!page?.querySelector('.tile.card');
+  send({ t: 'stats', on: (!$('stats').hidden || onDeck) && !document.hidden });
+}
 
 const TREND = 30, EVERY = 2;  // one minute, a reading every 2 seconds
 const size = bytes => bytes >= 2 ** 30 ? [(bytes / 2 ** 30).toFixed(1), 'GB'] : [Math.round(bytes / 2 ** 20), 'MB'];
@@ -658,12 +1126,12 @@ const rate = bytes => bytes >= 1e6 ? [(bytes / 1e6).toFixed(1), 'MB/s'] : [Math.
 const percent = value => [value, '%'];
 
 class Tile {
-  constructor(name, show, full) {  // full: what the top of the trend stands for, or nothing to fit the data
-    Object.assign(this, { name, show, full, past: [] });
+  constructor(name, show, full, kind) {  // full: what the top of the trend stands for, or nothing to fit the data
+    Object.assign(this, { title: name, unit: show, full, kind, past: [] });  // kind: which numbers a card shows
     this.element = document.createElement('div');
-    this.element.className = 'tile glass';
-    this.element.innerHTML = `<h2></h2><small></small><output></output><svg viewBox="0 0 ${TREND - 1} 28" preserveAspectRatio="none" aria-hidden="true">
-      <path class="area"/><path class="line"/><path class="at"/></svg>`;
+    this.element.className = `tile glass${kind ? ' card' : ''}`;
+    this.element.innerHTML = `${kind ? '<div class="inside">' : ''}<h2></h2><small></small><output></output><svg viewBox="0 0 ${TREND - 1} 28" preserveAspectRatio="none" aria-hidden="true">
+      <path class="area"/><path class="line"/><path class="at"/></svg>${kind ? '</div>' : ''}`;
     this.element.querySelector('h2').textContent = name;
     // Slide a finger along a tile to read an earlier moment.
     this.element.onpointerdown = this.element.onpointermove = event => {
@@ -683,7 +1151,7 @@ class Tile {
   }
   paint() {
     if (!this.past.length) return;
-    const { value, more } = this.past.at(-1 - (this.back || 0)), [number, unit] = this.show(value);
+    const { value, more } = this.past.at(-1 - (this.back || 0)), [number, unit] = this.unit(value);
     const now = this.element.querySelector('output'), part = document.createElement('i');
     part.textContent = unit; now.replaceChildren(String(number), part);
     this.element.querySelector('small').textContent = this.back ? `${this.back * EVERY} s ago` : more;
@@ -701,7 +1169,8 @@ let statsAt = 0, sortBy = 'processor', lastApps = [];
 try { sortBy = localStorage.getItem('sort') === 'memory' ? 'memory' : 'processor'; } catch {}
 
 function showStats({ processor, processes, memory, graphics, disk, network, apps }) {
-  if (Date.now() - statsAt > 8000) for (const tile of tiles.values()) tile.past = [];  // the trend must not hide a gap
+  const onDeck = cards.filter(card => card instanceof Tile);
+  if (Date.now() - statsAt > 8000) for (const tile of [...tiles.values(), ...onDeck]) tile.past = [];  // the trend must not hide a gap
   statsAt = Date.now();
   const of = (used, total) => `${size(used)[1] === size(total)[1] ? size(used)[0] : size(used).join(' ')} of ${size(total).join(' ')}`;
   const readings = [['Processor', percent, 100, processor, `${processes} processes`],
@@ -712,6 +1181,9 @@ function showStats({ processor, processes, memory, graphics, disk, network, apps
   for (const [name, show, full, value, more] of readings) {
     if (!tiles.has(name)) { tiles.set(name, new Tile(name, show, full)); $('tiles').append(tiles.get(name).element); }
     tiles.get(name).add(value, more);
+    const kind = graphics.some(card => card.name === name) ? 'graphics' : name.toLowerCase();
+    if (kind === 'graphics' && name !== graphics[0].name) continue;
+    for (const tile of onDeck) if (tile.kind === kind) { Object.assign(tile, { unit: show, full }); tile.add(value, more); }
   }
   lastApps = apps; listApps();
   $('waiting').hidden = true; $('tiles').hidden = $('apps').hidden = false;
@@ -843,22 +1315,37 @@ for (const button of document.querySelectorAll('[data-key]')) {
 // ------------------------------------------------------------------- page
 const tabs = [...document.querySelectorAll('[data-tab]')], bar = document.querySelector('nav');
 const copy = bar.querySelector('.tabs').cloneNode(true);  // what the lens magnifies
+let tabNow = 'deck';
 copy.removeAttribute('role');
 for (const button of copy.children) { button.removeAttribute('role'); button.removeAttribute('data-tab'); button.tabIndex = -1; }
 bar.querySelector('.lens').append(copy);
 function openTab(name) {
-  tabs.forEach((tab, index) => {
+  tabNow = name;
+  tabs.forEach(tab => {
     const open = tab.dataset.tab === name;
     tab.setAttribute('aria-selected', open);
     $(tab.dataset.tab).hidden = !open;
-    if (open) bar.style.setProperty('--tab', index);
   });
+  placeLens();
   try { localStorage.setItem('tab', name); } catch {}
+  if (name === 'deck') backToPage();
   wantStats();
+}
+function placeLens() {
+  const there = tabs.filter(tab => !tab.hidden);
+  bar.style.setProperty('--count', there.length);
+  bar.style.setProperty('--tab', Math.max(0, there.findIndex(tab => tab.dataset.tab === tabNow)));
+}
+function showTab(name, there) {
+  const index = tabs.findIndex(tab => tab.dataset.tab === name);
+  if (tabs[index].hidden === !there) return;
+  tabs[index].hidden = copy.children[index].hidden = !there;
+  if (!there && tabNow === name) openTab('deck'); else placeLens();
 }
 for (const tab of tabs) tab.onclick = () => openTab(tab.dataset.tab);
 let lastTab = null;
 try { lastTab = localStorage.getItem('tab'); } catch {}
+if (lastTab === 'sessions') showTab(lastTab, true);  // until the laptop says otherwise
 openTab(tabs.some(tab => tab.dataset.tab === lastTab) ? lastTab : 'deck');
 // The iPhone keyboard covers the page instead of resizing it. Shrink to what is still visible.
 window.visualViewport?.addEventListener('resize', () => {

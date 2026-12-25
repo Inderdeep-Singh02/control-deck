@@ -11,8 +11,8 @@ use eframe::egui::{
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
+use crate::editor::{self, Editor};
 use crate::link::{NetworkRow, Snapshot, Wish, write_line};
-use crate::picker::Picker;
 use crate::update::{PAGE, Update};
 use crate::{firewall, host, symbols};
 
@@ -90,6 +90,27 @@ fn row(ui: &mut Ui, symbol: &str, colour: Color32, name: impl FnOnce(&mut Ui), a
             name(ui);
         });
     });
+}
+
+/// Makes the window larger or smaller around its middle, without leaving the screen.
+fn resize(context: &egui::Context, size: Vec2) {
+    let (outer, inner, screen) = context.input(|input| {
+        let window = input.viewport();
+        (window.outer_rect, window.inner_rect, window.monitor_size)
+    });
+    let (Some(outer), Some(inner), Some(screen)) = (outer, inner, screen) else {
+        return context.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+    };
+    let border = outer.size() - inner.size();
+    let size = size.min(screen - border - vec2(16.0, 64.0)); // the taskbar needs some room too
+    let mut corner = outer.center() - (size + border) / 2.0;
+    // On a second screen we don't know where its edges are.
+    if Rect::from_min_size(pos2(-8.0, -8.0), screen + vec2(16.0, 16.0)).contains_rect(outer) {
+        let last = screen - size - border - vec2(0.0, 48.0);
+        corner = corner.max(pos2(0.0, 0.0)).min(pos2(last.x.max(0.0), last.y.max(0.0)));
+    }
+    context.send_viewport_cmd(egui::ViewportCommand::OuterPosition(corner));
+    context.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
 }
 
 /// A button that is only its text, for things that are rarely needed.
@@ -286,8 +307,8 @@ struct Window {
     all_networks: bool,
     copied: Option<std::time::Instant>,
     pair: Pair,
-    /// While the person is changing the buttons.
-    picker: Option<Picker>,
+    /// While the person is changing the layout, with the size the window had before.
+    editor: Option<(Editor, Vec2)>,
     /// What the window says, and since when, so a change can fade in.
     title: (String, f64),
     // As tall as they were in the last frame, to centre one and leave room for the other.
@@ -435,7 +456,7 @@ impl Window {
             Moment::Access => {
                 ui.vertical_centered(|ui| {
                     narrow(ui);
-                    quiet(ui, "Shortcuts, media keys and the trackpad need this. In the list that opens, turn on Control Deck.", MUTED);
+                    quiet(ui, "Shortcuts, media keys and the trackpad need this. In the list that opens, turn on Sidelap.", MUTED);
                 });
                 ui.add_space(8.0);
                 if main_button(ui, "Open settings", true) {
@@ -519,7 +540,7 @@ impl Window {
         };
         row(ui, "download", colour, name, |ui| match update {
             Update::Ready(_) => {
-                if text_button(ui, "Update", BLUE_HOVER, "Update Control Deck".into()).clicked() {
+                if text_button(ui, "Update", BLUE_HOVER, "Update Sidelap".into()).clicked() {
                     wish(Wish::Update);
                 }
             }
@@ -570,9 +591,10 @@ impl Window {
                     });
                 }
             }
-            row(ui, "grid", MUTED, |ui| drop(ui.label("Buttons")), |ui| {
-                if text_button(ui, "Change", BLUE_HOVER, "Change the buttons".into()).clicked() {
-                    self.picker = Some(Picker::new(ui.ctx(), self.lively));
+            row(ui, "grid", MUTED, |ui| drop(ui.label("Layout")), |ui| {
+                if text_button(ui, "Edit", BLUE_HOVER, "Edit the layout".into()).clicked() {
+                    self.editor = Some((Editor::new(ui.ctx(), self.lively), ui.ctx().content_rect().size()));
+                    resize(ui.ctx(), editor::WINDOW);
                 }
             });
             ui.separator();
@@ -602,10 +624,11 @@ impl eframe::App for Window {
         // The code goes away by itself once the new device is in.
         self.add_another = self.add_another.filter(|&then| matches!(moment, Moment::Connected(many) if many <= then));
         let panel = egui::CentralPanel::default().frame(Frame::new().fill(BACK).inner_margin(Margin::same(16)));
-        if let Some(picker) = &mut self.picker {
-            let stay = panel.show(ui, |ui| ui.push_id(picker.page(), |ui| picker.show(ui, &now)).inner).inner;
+        if let Some((editor, before)) = &mut self.editor {
+            let stay = panel.show(ui, |ui| editor.show(ui, &now)).inner;
             if !stay {
-                self.picker = None;
+                resize(ui.ctx(), *before);
+                self.editor = None;
                 ui.ctx().request_repaint();
             }
             return;
@@ -664,7 +687,7 @@ pub fn run(title: &str, icon: &[u8]) {
             all_networks: false,
             copied: None,
             pair: Pair::default(),
-            picker: None,
+            editor: None,
             title: Default::default(),
             stage_height: 0.0,
             list_height: 0.0,

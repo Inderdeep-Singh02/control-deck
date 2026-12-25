@@ -46,6 +46,30 @@ pub fn to_front(id: &str) -> Done {
     }
 }
 
+/// Whether there is such a process. Macs write its start down in a way that differs per tool, so that is not compared.
+pub fn is_running(pid: u32, _started: Option<u64>) -> bool {
+    // Signal 0 only asks. Being refused means it exists.
+    let there = unsafe { libc::kill(pid as i32, 0) } == 0;
+    there || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Brings the app a program runs in to the front, such as its terminal.
+pub fn bring_process(pid: u32) -> bool {
+    let Ok(mut system) = sysinfo::System::new() else { return false };
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let mut next = Some(sysinfo::Pid::from_u32(pid));
+    for _ in 0..20 {
+        let Some(pid) = next else { break };
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid.as_u32() as i32);
+        let app = app.filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular);
+        if let Some(place) = app.and_then(|app| app.bundleURL()).and_then(|url| url.path()) {
+            return pc::open_app(&place.to_string()).is_ok();
+        }
+        next = system.process(pid).and_then(|process| process.parent());
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

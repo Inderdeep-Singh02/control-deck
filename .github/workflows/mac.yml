@@ -25,7 +25,7 @@ jobs:
       - name: Try it
         run: |
           home="$RUNNER_TEMP/deck"
-          "target/mac/Control Deck.app/Contents/MacOS/ControlDeck" --home "$home" --port 8799 > "$RUNNER_TEMP/out.txt" 2>&1 &
+          "target/mac/Sidelap.app/Contents/MacOS/Sidelap" --home "$home" --port 8799 > "$RUNNER_TEMP/out.txt" 2>&1 &
           sleep 15
           kill -0 $! || { cat "$RUNNER_TEMP/out.txt"; exit 1; }
           cat "$RUNNER_TEMP/out.txt" "$home/data/log.txt"
@@ -33,8 +33,8 @@ jobs:
           sudo screencapture -x target/mac/screen.png || true
       - uses: actions/upload-artifact@v4
         with:
-          name: Control Deck for Mac
+          name: Sidelap for Mac
           path: |
-            target/mac/Control-Deck.zip
+            target/mac/Sidelap.zip
             target/mac/screen.png
           if-no-files-found: error

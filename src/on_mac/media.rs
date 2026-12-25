@@ -4,6 +4,7 @@
 //! macOS passes on to whatever played last, and listens for which apps are making sound.
 
 use objc2_core_audio::*;
+use serde_json::{Value, json};
 
 use super::{audio, pc, private};
 use crate::fault::{Done, say};
@@ -25,6 +26,25 @@ pub fn is_playing() -> Done<bool> {
     }
     // Before macOS 14.2 it only says whether the speakers are in use at all.
     Ok(audio::speakers().is_some_and(|speakers| yes(speakers, kAudioDevicePropertyDeviceIsRunningSomewhere)))
+}
+
+pub struct Cover {
+    pub name: String,
+    pub kind: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// One player without a name or a song, because macOS keeps those to itself.
+pub fn read() -> Done<(Vec<Value>, Vec<Cover>)> {
+    Ok((vec![json!({"id": "0", "playing": is_playing()?, "next": true, "previous": true})], Vec::new()))
+}
+
+pub fn act(_id: &str, what: &str, _value: i64) -> Done<String> {
+    match what {
+        "play" => play_pause(),
+        "next" | "previous" => skip(what == "next"),
+        _ => say("Macs don't let other apps do that."),
+    }
 }
 
 /// Returns what paused, for resume, and the names of any that wouldn't.

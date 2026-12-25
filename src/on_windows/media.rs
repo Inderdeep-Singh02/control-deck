@@ -1,18 +1,23 @@
-//! Play, pause and skip by asking the players themselves, through Windows' own media controls.
+//! What is playing, and play, pause and skip by asking the players themselves, through Windows' own
+//! media controls.
 //!
 //! A simulated media key is not enough: Windows gives it to one app of its choosing, and browsers can
 //! ignore it. Call everything from the deck's one media thread.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use windows::Foundation::{AsyncStatus, IAsyncOperation};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
+use windows::Media::MediaPlaybackAutoRepeatMode as Repeat;
+use windows::Storage::Streams::DataReader;
 use windows::core::{Interface, RuntimeType};
 
 use super::{pc, youtube};
@@ -22,6 +27,28 @@ const BROWSERS: [&str; 5] = ["chrome", "edge", "brave", "opera", "vivaldi"];
 
 /// Tells players apart even when they belong to the same app, such as two Chrome profiles.
 pub type Id = usize;
+
+/// Between 1601, where Windows starts counting, and 1970, where everyone else does.
+const EPOCHS_APART: i64 = 11_644_473_600_000;
+/// Longer than this is a live stream.
+const LONGEST: i64 = 24 * 60 * 60 * 1000;
+const LARGEST_COVER: u64 = 6 << 20;
+/// Covers often arrive a little after the song's name.
+const COVER_MAY_CHANGE: Duration = Duration::from_secs(6);
+
+pub struct Cover {
+    /// Made from the picture itself, so the same cover always has the same name.
+    pub name: String,
+    pub kind: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// The song a player is on, kept because its cover takes a while to read.
+struct Song {
+    name: [String; 3],
+    since: Instant,
+    cover: Option<String>,
+}
 
 struct Player {
     id: Id,
@@ -34,6 +61,9 @@ thread_local! {
     static MANAGER: RefCell<Option<Manager>> = const { RefCell::new(None) };
     /// What was playing most recently, which is what Play should bring back.
     static LAST: RefCell<HashMap<Id, String>> = RefCell::default();
+    static SONGS: RefCell<HashMap<Id, Song>> = RefCell::default();
+    /// {app ID: its name}
+    static NAMES: RefCell<HashMap<String, String>> = RefCell::default();
 }
 
 /// Waits for a Windows async operation and returns its result.
@@ -77,7 +107,101 @@ fn players() -> Done<Vec<Player>> {
 }
 
 fn name(app: &str) -> String {
-    pc::shell_name(&format!("shell:AppsFolder\\{app}")).unwrap_or_else(|| app.to_string())
+    if let Some(name) = NAMES.with_borrow(|names| names.get(app).cloned()) {
+        return name;
+    }
+    let plain = || app.strip_suffix(".exe").unwrap_or(app).to_string();
+    let name = pc::shell_name(&format!("shell:AppsFolder\\{app}")).unwrap_or_else(plain);
+    NAMES.with_borrow_mut(|names| names.insert(app.into(), name.clone()));
+    name
+}
+
+/// Every player with its song, the one that matters most first, and covers that may be new.
+/// Also keeps track of what plays.
+pub fn read() -> Done<(Vec<Value>, Vec<Cover>)> {
+    let mut players = players()?;
+    if players.iter().any(|player| player.playing) {
+        LAST.set(players.iter().filter(|player| player.playing).map(|player| (player.id, player.app.clone())).collect());
+    }
+    let resumable = resumable_now(&players);
+    players.sort_by_key(|player| (!player.playing, !resumable.contains(&player.id)));
+    SONGS.with_borrow_mut(|songs| songs.retain(|id, _| players.iter().any(|player| player.id == *id)));
+    let mut covers = Vec::new();
+    // One that doesn't answer is just opening or closing.
+    let songs = players.iter().filter_map(|player| song(player, &mut covers).ok()).collect();
+    Ok((songs, covers))
+}
+
+fn song(player: &Player, covers: &mut Vec<Cover>) -> Done<Value> {
+    let (session, info) = (&player.session, player.session.GetPlaybackInfo()?);
+    let about = finish(session.TryGetMediaPropertiesAsync()?)?;
+    let text = |text: windows::core::Result<windows::core::HSTRING>| text.map(|text| String::from_utf16_lossy(&text)).unwrap_or_default();
+    let song = [text(about.Title()), text(about.Artist()), text(about.AlbumTitle())];
+
+    let known = SONGS.with_borrow(|songs| {
+        songs.get(&player.id).filter(|known| known.name == song).map(|known| (known.since, known.cover.clone()))
+    });
+    let (since, mut cover) = known.unwrap_or((Instant::now(), None));
+    if since.elapsed() < COVER_MAY_CHANGE {
+        if let Some(found) = about.Thumbnail().ok().and_then(|picture| read_cover(&picture).ok().flatten()) {
+            cover = Some(found.name.clone());
+            covers.push(found);
+        }
+        let kept = Song { name: song.clone(), since, cover: cover.clone() };
+        SONGS.with_borrow_mut(|songs| songs.insert(player.id, kept));
+    }
+
+    let (controls, time) = (info.Controls()?, session.GetTimelineProperties()?);
+    let (start, end) = (time.StartTime()?.duration, time.EndTime()?.duration);
+    let length = Some((end - start) / 10_000).filter(|length| (1..LONGEST).contains(length));
+    let can = |answer: windows::core::Result<bool>| answer.unwrap_or(false);
+    let shuffle = info.IsShuffleActive().and_then(|on| on.Value()).ok().filter(|_| can(controls.IsShuffleEnabled()));
+    let repeat = info.AutoRepeatMode().and_then(|mode| mode.Value()).ok().filter(|_| can(controls.IsRepeatEnabled()));
+    let [title, artist, album] = song;
+    Ok(json!({
+        "id": player.id.to_string(), "app": name(&player.app), "playing": player.playing,
+        "title": title, "artist": artist, "album": album, "cover": cover,
+        // Where it was at that moment. It has moved on since if it is playing.
+        "position": (time.Position()?.duration - start) / 10_000,
+        "at": (time.LastUpdatedTime()?.universal_time / 10_000 - EPOCHS_APART).max(0),
+        "speed": info.PlaybackRate().and_then(|rate| rate.Value()).unwrap_or(1.0),
+        "length": length,
+        "seek": length.is_some() && can(controls.IsPlaybackPositionEnabled()),
+        "next": can(controls.IsNextEnabled()), "previous": can(controls.IsPreviousEnabled()),
+        "shuffle": shuffle,
+        "repeat": repeat.map(|mode| match mode {
+            Repeat::Track => "song",
+            Repeat::List => "all",
+            _ => "off",
+        }),
+    }))
+}
+
+fn read_cover(picture: &windows::Storage::Streams::IRandomAccessStreamReference) -> Done<Option<Cover>> {
+    let stream = finish(picture.OpenReadAsync()?)?;
+    let size = stream.Size()?;
+    if size == 0 || size > LARGEST_COVER {
+        return Ok(None);
+    }
+    let reader = DataReader::CreateDataReader(&stream)?;
+    let length = finish(reader.LoadAsync(size as u32)?.cast::<IAsyncOperation<u32>>()?)?;
+    let mut bytes = vec![0; length as usize];
+    reader.ReadBytes(&mut bytes)?;
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let name = format!("{:016x}", hasher.finish());
+    Ok(picture_kind(&bytes).map(|kind| Cover { name, kind, bytes }))
+}
+
+/// The bytes come from whatever is playing, so only what is plainly a picture goes to the phone.
+fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        [b'B', b'M', ..] => Some("image/bmp"),
+        _ => None,
+    }
 }
 
 /// Also keeps track of what plays, so call it regularly.
@@ -197,6 +321,10 @@ pub fn skip(forward: bool) -> Done<String> {
     let Some(player) = playing.or_else(|| players.iter().find(|player| wanted.contains(&player.id))) else {
         return Err(Fault::Other("lost the player".into()));
     };
+    skip_in(player, forward)
+}
+
+fn skip_in(player: &Player, forward: bool) -> Done<String> {
     let controls = player.session.GetPlaybackInfo()?.Controls()?;
     if !(if forward { controls.IsNextEnabled()? } else { controls.IsPreviousEnabled()? }) {
         return say(format!("{} has nothing to skip to.", name(&player.app)));
@@ -205,9 +333,69 @@ pub fn skip(forward: bool) -> Done<String> {
     Ok("sent".into())
 }
 
+/// Something for one player: play, next, previous, seek (to a time in ms), shuffle or repeat.
+pub fn act(id: &str, what: &str, value: i64) -> Done<String> {
+    let players = players()?;
+    let Some(player) = players.iter().find(|player| player.id.to_string() == id) else {
+        return say("That player was closed.");
+    };
+    let info = player.session.GetPlaybackInfo()?;
+    let accepted = match what {
+        "next" | "previous" => return skip_in(player, what == "next"),
+        "play" => {
+            let wanted = HashMap::from([(player.id, player.app.clone())]);
+            LAST.set(wanted.clone());
+            let (stuck, how) = change(wanted, !player.playing)?;
+            if stuck.is_empty() {
+                return Ok(format!("by {how}: {}", name(&player.app)));
+            }
+            return say(format!("{} ignored that. Bring its tab to the front and try again.", name(&player.app)));
+        }
+        "seek" => {
+            let start = player.session.GetTimelineProperties()?.StartTime()?.duration;
+            finish(player.session.TryChangePlaybackPositionAsync(start + value.clamp(0, LONGEST) * 10_000)?)?
+        }
+        "shuffle" => {
+            let on = info.IsShuffleActive()?.Value()?;
+            finish(player.session.TryChangeShuffleActiveAsync(!on)?)?
+        }
+        "repeat" => {
+            let next = match info.AutoRepeatMode()?.Value()? {
+                Repeat::None => Repeat::List,
+                Repeat::List => Repeat::Track,
+                _ => Repeat::None,
+            };
+            finish(player.session.TryChangeAutoRepeatModeAsync(next)?)?
+        }
+        _ => return Err(Fault::Other(format!("players don't know \"{what}\""))),
+    };
+    if accepted { Ok("sent".into()) } else { say(format!("{} can't do that right now.", name(&player.app))) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_pictures_reach_the_phone() {
+        assert_eq!(picture_kind(b"\x89PNG\r\n"), Some("image/png"));
+        assert_eq!(picture_kind(b"\xff\xd8\xff\xe0"), Some("image/jpeg"));
+        assert_eq!(picture_kind(b"RIFF1234WEBPVP8 "), Some("image/webp"));
+        for other in [&b""[..], b"<svg onload=x>", b"<html>", b"RIFF1234WAVE"] {
+            assert_eq!(picture_kind(other), None);
+        }
+    }
+
+    #[test]
+    fn reading_the_players_works() {
+        pc::prepare_players_thread();
+        let began = Instant::now();
+        let (songs, covers) = read().unwrap();
+        println!("{} players and {} covers in {:?}", songs.len(), covers.len(), began.elapsed());
+        let began = Instant::now();
+        (0..20).for_each(|_| drop(read().unwrap()));
+        println!("then {:?} each", began.elapsed() / 20);
+    }
 
     fn last(entries: &[(Id, &str)]) -> HashMap<Id, String> {
         entries.iter().map(|(id, app)| (*id, app.to_string())).collect()

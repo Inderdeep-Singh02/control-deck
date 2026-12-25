@@ -13,7 +13,9 @@ use windows::core::{BSTR, HSTRING, PCWSTR, Result, w};
 
 use super::host;
 
-const NAME: &str = "Control Deck app";
+const NAME: &str = "Sidelap app";
+/// What the rule was called up to version 0.2. It does the same, so nobody has to allow phones again.
+const OLD_NAME: &str = "Control Deck app";
 /// Home and public networks. Phone hotspots count as public.
 const PROFILES: i32 = 2 | 4;
 
@@ -37,10 +39,15 @@ pub fn lets_phones_in(port: u16) -> Result<bool> {
         if !on {
             return Ok(true);
         }
-        match policy.Rules()?.Item(&BSTR::from(NAME)) {
-            Ok(rule) => fits(&rule, port, current),
-            Err(_) => Ok(false),
+        let rules = policy.Rules()?;
+        for name in [NAME, OLD_NAME] {
+            if let Ok(rule) = rules.Item(&BSTR::from(name))
+                && fits(&rule, port, current)?
+            {
+                return Ok(true);
+            }
         }
+        Ok(false)
     }
 }
 
@@ -61,7 +68,7 @@ fn new_rule(port: u16) -> Result<INetFwRule> {
     unsafe {
         let rule: INetFwRule = CoCreateInstance(&NetFwRule, None, CLSCTX_INPROC_SERVER)?;
         rule.SetName(&BSTR::from(NAME))?;
-        rule.SetDescription(&BSTR::from("Lets phones on networks you approve reach Control Deck."))?;
+        rule.SetDescription(&BSTR::from("Lets phones on networks you approve reach Sidelap."))?;
         rule.SetApplicationName(&BSTR::from(this_program().to_string_lossy().as_ref()))?;
         rule.SetProtocol(6)?; // TCP
         rule.SetLocalPorts(&BSTR::from(port.to_string()))?;
@@ -88,11 +95,12 @@ pub fn remove_rule() -> Result<()> {
 }
 
 fn remove_from(rules: &INetFwRules) {
-    let name = BSTR::from(NAME);
-    // There may be several of the same name; removing only takes one.
-    for _ in 0..10 {
-        if unsafe { rules.Item(&name).is_err() || rules.Remove(&name).is_err() } {
-            break;
+    for name in [NAME, OLD_NAME].map(BSTR::from) {
+        // There may be several of the same name; removing only takes one.
+        for _ in 0..10 {
+            if unsafe { rules.Item(&name).is_err() || rules.Remove(&name).is_err() } {
+                break;
+            }
         }
     }
 }

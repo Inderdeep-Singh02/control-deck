@@ -22,7 +22,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: target/release/ControlDeck.exe
+          path: target/release/Sidelap.exe
           if-no-files-found: error
 
   release:
@@ -40,6 +40,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # Up to version 0.2 the app was called Control Deck, and those copies ask for this name.
+          cp made/windows/Sidelap.exe made/windows/ControlDeck.exe
           find made -type f
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Control Deck ${GITHUB_REF_NAME#v}" --generate-notes \
-            made/windows/ControlDeck.exe
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Sidelap ${GITHUB_REF_NAME#v}" --generate-notes \
+            made/windows/Sidelap.exe made/windows/ControlDeck.exe

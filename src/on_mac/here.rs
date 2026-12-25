@@ -44,7 +44,7 @@ fn name(kind: Option<String>, router: &str) -> String {
 pub fn connected() -> Done<Vec<Network>> {
     let store = STORE.with_borrow_mut(|kept| {
         if kept.is_none() {
-            let name = CFString::from_str("Control Deck");
+            let name = CFString::from_str("Sidelap");
             *kept = unsafe { SCDynamicStore::new(None, &name, None, std::ptr::null_mut()) };
         }
         kept.clone().ok_or(Fault::Other("macOS did not say which networks there are".into()))

@@ -78,13 +78,46 @@ pub fn app_button(app: &App) -> Value {
     json!({"label": short_name(&app.name), "app": app.id})
 }
 
+pub struct Card {
+    id: &'static str,
+    pub label: &'static str,
+    pub icon: &'static str,
+}
+
+/// What can be looked at on the Deck, next to what can be pressed.
+pub const CARDS: &[Card] = &[
+    Card { id: "music", label: "Now playing", icon: "note" },
+    Card { id: "sessions", label: "Coding sessions", icon: "code" },
+    Card { id: "volume", label: "Volume", icon: "sound" },
+    Card { id: "brightness", label: "Brightness", icon: "sun" },
+    Card { id: "clock", label: "Clock", icon: "clock" },
+    Card { id: "processor", label: "Processor", icon: "pulse" },
+    Card { id: "memory", label: "Memory", icon: "pulse" },
+    Card { id: "graphics", label: "Graphics", icon: "pulse" },
+    Card { id: "disk", label: "Disk", icon: "pulse" },
+    Card { id: "network", label: "Network", icon: "wifi" },
+    Card { id: "space", label: "Empty space", icon: "space" },
+];
+
+impl Card {
+    pub fn button(&self) -> Value {
+        json!({"label": self.label, "icon": self.icon, "card": self.id})
+    }
+}
+
+fn card(id: &str, size: &str) -> Value {
+    let mut button = CARDS.iter().find(|card| card.id == id).map(Card::button).unwrap_or_default();
+    button["size"] = json!(size);
+    button
+}
+
 fn website(label: &str, address: &str) -> Value {
     json!({"label": label, "icon": "link", "open": address})
 }
 
 /// The part of a button that says what it does, without its label and icon.
 pub fn action(button: &Value) -> Option<(&str, &str)> {
-    ["do", "keys", "app", "open", "text"].iter().find_map(|kind| Some((*kind, button.get(kind)?.as_str()?)))
+    crate::buttons::KINDS.iter().find_map(|kind| Some((*kind, button.get(kind)?.as_str()?)))
 }
 
 /// A website or a shortcut, if that is what the person typed.
@@ -147,33 +180,43 @@ pub fn layouts(apps: &[App]) -> Vec<Layout> {
     // On a new laptop there is little to count yet.
     let mut favourites = used.clone();
     favourites.extend(named(apps, WELL_KNOWN).into_iter().filter(|app| !used.contains(app)));
-    let make = |name, controls: &str, apps: Vec<&App>, more: Vec<Value>| {
+    // Macs keep what is playing to themselves, so there the card has no song to show.
+    let player = |size: &str, otherwise: &str| match cfg!(windows) {
+        true => (vec![card("music", size)], String::new()),
+        false => (vec![], format!("{otherwise} ")),
+    };
+    let make = |name, (first, before): (Vec<Value>, String), controls: &str, apps: Vec<&App>, more: Vec<Value>| {
         let control = |id| CONTROLS.iter().find(|control| control.id == id).map(Control::button);
-        let mut buttons: Vec<_> = controls.split_whitespace().filter_map(control).collect();
+        let mut buttons = first;
+        buttons.extend((before + controls).split_whitespace().filter_map(control));
         buttons.extend(apps.into_iter().map(app_button));
         buttons.extend(more);
         Layout { name, buttons }
     };
+    let plain = || (vec![], String::new());
     let first = |many: usize| favourites.iter().take(many).copied().collect::<Vec<_>>();
     vec![
-        make("Everyday", "previous play next sound mic screenshot switch lock", first(12), vec![]),
-        make("Most used apps", "", first(16), vec![]),
+        make("Everyday", player("4x1", "previous play next screenshot"), "sound mic switch lock", first(12), vec![]),
+        make("Most used apps", plain(), "", first(16), vec![]),
         make(
             "Music",
-            "previous play next sound volume-down volume-up",
+            player("4x4", "previous play next"),
+            "sound volume-down volume-up",
             named(apps, MUSIC),
             vec![website("YouTube", "https://www.youtube.com")],
         ),
-        make("Calls", "call mic sound volume-down volume-up screenshot switch lock", named(apps, CALLS), vec![]),
-        make("Work", "copy paste undo snip snap-left snap-right windows desktop switch lock", first(6), vec![]),
+        make("Calls", plain(), "call mic sound volume-down volume-up screenshot switch lock", named(apps, CALLS), vec![]),
+        make("Work", plain(), "copy paste undo snip snap-left snap-right windows desktop switch lock", first(6), vec![]),
         make(
             "Browser",
+            plain(),
             "back forward refresh full-screen new-tab close-tab reopen-tab next-tab",
             named(apps, BROWSERS),
             vec![],
         ),
         make(
             "Slides",
+            plain(),
             "slide-back next-slide start-slides end-slides black-screen sound",
             named(apps, PRESENTERS),
             vec![],
@@ -198,6 +241,10 @@ mod tests {
             assert!(icons.get(control.icon).is_some(), "{}", control.icon);
             assert!(CONTROLS.iter().filter(|other| other.id == control.id).count() == 1, "{}", control.id);
         }
+        for card in CARDS {
+            buttons::parse_list(&[card.button()]).unwrap();
+            assert!(icons.get(card.icon).is_some(), "{}", card.icon);
+        }
     }
 
     #[test]
@@ -210,9 +257,10 @@ mod tests {
             layout.buttons.iter().map(|button| button["label"].as_str().unwrap().to_string()).collect()
         };
         assert_eq!(labels("Most used apps"), ["Spotify", "Chrome", "Zoomer", "Notepad"]);
-        assert_eq!(labels("Everyday")[8..], ["Spotify", "Chrome", "Zoomer", "Notepad"]);
+        let before = if cfg!(windows) { 5 } else { 8 };
+        assert_eq!(labels("Everyday")[before..], ["Spotify", "Chrome", "Zoomer", "Notepad"]);
         assert_eq!(labels("Calls").last().unwrap(), "Zoom Workplace");
-        assert_eq!(labels("Music")[6..], ["Spotify", "YouTube"]);
+        assert_eq!(labels("Music")[before - 1 - if cfg!(windows) { 0 } else { 1 }..], ["Spotify", "YouTube"]);
         // Every name in a layout is a control that exists.
         let work = if cfg!(windows) { 10 } else { 8 }; // Macs have no shortcut for snapping
         assert_eq!((labels("Work").len(), labels("Browser").len(), labels("Slides").len()), (work + 4, 8 + 1, 6));

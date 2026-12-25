@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::host;
 
-const NAME: &str = "app.control-deck";
+const NAME: &str = "app.sidelap";
 
 fn file() -> PathBuf {
     std::env::home_dir().unwrap_or_default().join("Library/LaunchAgents").join(format!("{NAME}.plist"))
@@ -17,13 +17,15 @@ pub fn is_on() -> bool {
 
 pub fn set(on: bool) -> Result<()> {
     let file = file();
+    // From when the app was called Control Deck.
+    let _ = std::fs::remove_file(file.with_file_name("app.control-deck.plist"));
     if !on {
         return std::fs::remove_file(file);
     }
     let program = std::env::current_exe()?.to_string_lossy().into_owned();
     // macOS runs a downloaded app from a made-up place until the person moves it somewhere.
     if program.contains("/AppTranslocation/") {
-        host::message("Move Control Deck to your Applications folder and open it there. Then it can open at login.");
+        host::message("Move Sidelap to your Applications folder and open it there. Then it can open at login.");
         return Err(Error::other("not in a folder that stays"));
     }
     let text = description(&program);
@@ -66,8 +68,8 @@ mod tests {
 
     #[test]
     fn macos_understands_the_file() {
-        let file = std::env::temp_dir().join(format!("control-deck-test-{}.plist", std::process::id()));
-        std::fs::write(&file, description("/Applications/Me & You/Control Deck.app/Contents/MacOS/ControlDeck")).unwrap();
+        let file = std::env::temp_dir().join(format!("sidelap-test-{}.plist", std::process::id()));
+        std::fs::write(&file, description("/Applications/Me & You/Sidelap.app/Contents/MacOS/Sidelap")).unwrap();
         let checked = std::process::Command::new("/usr/bin/plutil").arg("-lint").arg(&file).status().unwrap();
         std::fs::remove_file(&file).unwrap();
         assert!(checked.success());

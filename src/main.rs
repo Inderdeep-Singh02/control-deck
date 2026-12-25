@@ -1,17 +1,19 @@
-//! Control Deck: turns a phone's browser into a control surface for this laptop.
+//! Sidelap: turns a phone's browser into a control surface for this laptop.
 //! Lives next to the clock. It is on while it is open, and off once you quit it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod busiest;
 mod buttons;
 mod controls;
+mod editor;
 mod fault;
+mod grid;
 mod journal;
 mod link;
 mod networks;
 mod news;
-mod picker;
 mod server;
+mod sessions;
 mod symbols;
 mod update;
 mod wallpaper;
@@ -32,7 +34,7 @@ use system::{autostart, firewall, here, host, media, open_apps, pc, shortcuts, s
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
-const TITLE: &str = "Control Deck";
+const TITLE: &str = "Sidelap";
 const ICON: &[u8] = include_bytes!("../assets/icon_256.png");
 
 struct Options {
@@ -71,7 +73,7 @@ fn run_tray(options: Options) {
         Ok(deck) => deck,
         Err(error) => {
             let home = options.home.display();
-            return host::message(&format!("Control Deck can't save its settings in {home}.\n\n{error}"));
+            return host::message(&format!("Sidelap can't save its settings in {home}.\n\n{error}"));
         }
     };
     journal::open(&options.home.join("data"));
@@ -86,7 +88,7 @@ fn run_tray(options: Options) {
         let _ = autostart::set(true);
     }
 
-    let (open_item, quit_item) = (MenuItem::new("Open Control Deck", true, None), MenuItem::new("Quit", true, None));
+    let (open_item, quit_item) = (MenuItem::new("Open Sidelap", true, None), MenuItem::new("Quit", true, None));
     let menu = Menu::new();
     let _ = menu.append_items(&[&open_item, &PredefinedMenuItem::separator(), &quit_item]);
     let tray = host::tray_icon().with_menu(Box::new(menu)).with_tooltip(TITLE).build();
@@ -98,7 +100,7 @@ fn run_tray(options: Options) {
         let (deck, tell) = (deck.clone(), tell.clone());
         let tell = move |news: &str| {
             if let Some(tell) = &tell {
-                tell(news, "Open Control Deck to update.");
+                tell(news, "Open Sidelap to update.");
             }
         };
         update::Updates::watch(&options.home, move || deck.wants_updates(), tell)
@@ -107,7 +109,7 @@ fn run_tray(options: Options) {
         if let Some(tell) = &tell
             && on.is_usable()
             && !told.exists()
-            && tell("Control Deck is still on", host::HOW_TO_QUIT)
+            && tell("Sidelap is still on", host::HOW_TO_QUIT)
         {
             let _ = std::fs::write(&told, "");
         }

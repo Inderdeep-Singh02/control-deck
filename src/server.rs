@@ -33,9 +33,10 @@ use tokio::time::{sleep, timeout};
 
 use crate::buttons::{self, Action};
 use crate::journal::log;
-use crate::link::{NetworkRow, Snapshot};
+use crate::link::{NetworkRow, Room, Snapshot};
 use crate::fault::{Done, Fault, say};
 use crate::networks::{Approved, Network};
+use crate::sessions::Places;
 use crate::worker::Worker;
 use crate::{controls, firewall, here, host, media, open_apps, pc, sound, stats, wallpaper};
 
@@ -49,6 +50,8 @@ const HOME_ICON: &[u8] = include_bytes!("../web/icon.png");
 const KEY_LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 const MAX_TYPED: usize = 5000;
 const EARLIER: &str = "earlier-buttons.json";
+/// Covers of the last few songs, for a phone that is slow to ask.
+const COVERS: usize = 8;
 /// A phone that has been silent for this long is gone. It is asked every 10 seconds.
 const SILENCE: Duration = Duration::from_secs(16);
 
@@ -66,6 +69,8 @@ pub struct Deck {
     players: Worker,
     /// Measures while a phone has the Stats tab open, and asks the firewall, which is slow.
     meter: Worker,
+    /// Where coding tools keep their notes.
+    coding: Arc<Places>,
     now: Mutex<Now>,
     /// A second tap on Call waits for the first to finish.
     call_turn: tokio::sync::Mutex<()>,
@@ -83,6 +88,9 @@ struct Now {
     deck_problem: Option<String>,
     deck_time: Option<Option<SystemTime>>,
     earlier_buttons: Vec<Value>,
+    rooms: [Room; 2],
+    /// The newest last.
+    covers: Vec<(String, &'static str, Bytes)>,
     icons: HashMap<String, Option<Bytes>>,
     /// (what it was made from, JPEG)
     wallpaper: Option<((String, Option<SystemTime>), Bytes)>,
@@ -159,6 +167,7 @@ impl Deck {
             laptop: Worker::start("laptop", pc::prepare_thread),
             players: Worker::start("players", pc::prepare_players_thread),
             meter: Worker::start("meter", pc::prepare_thread),
+            coding: Arc::new(Places::usual()),
             now: Mutex::new(Now {
                 phones: HashMap::new(),
                 state: Value::Null,
@@ -166,6 +175,8 @@ impl Deck {
                 deck_problem: None,
                 deck_time: None,
                 earlier_buttons: read_earlier(&data),
+                rooms: [Room::default(), Room::SIDEWAYS],
+                covers: Vec::new(),
                 icons: HashMap::new(),
                 wallpaper: None,
                 wanted: HashMap::new(),
@@ -229,20 +240,17 @@ impl Deck {
     async fn make_buttons(&self) {
         let apps = self.laptop.run(|| Ok(pc::installed_apps())).await.unwrap_or_default();
         if let Some(first) = controls::layouts(&apps).into_iter().next() {
-            self.change_buttons(&first.buttons, false);
+            self.change_pages(&[buttons::page(buttons::FIRST_PAGE, true, first.buttons)], None);
         }
     }
 
     /// From the window on the laptop.
-    pub fn change_buttons(&self, buttons: &[Value], keep_present: bool) {
-        if keep_present {
-            let present = self.now().deck.written.clone();
-            if present != buttons {
-                let _ = std::fs::write(self.home.join("data").join(EARLIER), json!(present).to_string());
-                self.now().earlier_buttons = present;
-            }
+    pub fn change_pages(&self, pages: &[Value], earlier: Option<Vec<Value>>) {
+        if let Some(earlier) = earlier {
+            let _ = std::fs::write(self.home.join("data").join(EARLIER), json!(earlier).to_string());
+            self.now().earlier_buttons = earlier;
         }
-        if let Err(problem) = buttons::save(&self.deck_file(), buttons) {
+        if let Err(problem) = buttons::save(&self.deck_file(), pages) {
             log(&problem);
             self.now().deck_problem = Some(problem);
         }
@@ -253,10 +261,14 @@ impl Deck {
 
     fn deck_message(&self) -> Value {
         let now = self.now();
+        let mut faces = now.deck.buttons.iter().map(|button| button.face());
+        let pages = now.deck.pages.iter().map(|page| {
+            let buttons: Vec<_> = faces.by_ref().take(page.many).collect();
+            json!({"name": page.name, "sliders": page.sliders, "buttons": buttons})
+        });
         json!({
             "t": "deck", "page": self.page_version, "version": now.deck.version, "problem": now.deck_problem,
-            "name": self.name, "callOutput": now.deck.call_output,
-            "buttons": now.deck.buttons.iter().map(|button| button.face()).collect::<Vec<_>>(),
+            "name": self.name, "callOutput": now.deck.call_output, "pages": pages.collect::<Vec<_>>(),
         })
     }
 
@@ -275,7 +287,9 @@ impl Deck {
     }
 
     async fn current_state(&self) -> Value {
-        let playing = self.players.run(media::is_playing).await.unwrap_or(false);
+        let (music, covers) = self.players.run(media::read).await.unwrap_or_default();
+        self.keep_covers(covers);
+        let playing = music.iter().any(|player| player["playing"] == true);
         let (hide_outputs, hide_apps, buttons, in_call) = {
             let now = self.now();
             let apps = now.deck.buttons.iter().map(|button| match &button.action {
@@ -285,8 +299,10 @@ impl Deck {
             let apps: Vec<_> = apps.collect();
             (now.deck.hide_outputs.clone(), now.deck.hide_apps.clone(), apps, now.call.is_some())
         };
+        let coding = self.coding.clone();
         let read = move || {
             let mut state = pc::read_state();
+            state["sessions"] = json!(coding.read());
             // Without a working sound service there is simply nothing to list.
             let (outputs, elsewhere) = sound::read_outputs(&hide_outputs).unwrap_or((json!([]), Value::Null));
             state["outputs"] = outputs;
@@ -305,6 +321,7 @@ impl Deck {
         let mut state = self.laptop.run(read).await.unwrap_or(json!({}));
         state["call"] = json!(in_call);
         state["playing"] = json!(playing);
+        state["music"] = json!(music);
         state["t"] = json!("state");
         state
     }
@@ -318,8 +335,18 @@ impl Deck {
             changed
         };
         if changed {
-            self.broadcast(&state, false);
+            self.broadcast(&stamped(state), false);
         }
+    }
+
+    fn keep_covers(&self, new: Vec<media::Cover>) {
+        let mut now = self.now();
+        for cover in new {
+            now.covers.retain(|(name, ..)| *name != cover.name);
+            now.covers.push((cover.name, cover.kind, cover.bytes.into()));
+        }
+        let extra = now.covers.len().saturating_sub(COVERS);
+        now.covers.drain(..extra);
     }
 
     async fn send_stats(&self) -> Done {
@@ -403,7 +430,7 @@ impl Deck {
         }
         let was_blocked = std::mem::replace(&mut self.now().blocked, blocked);
         if blocked && !was_blocked {
-            log("Windows Firewall has no rule for Control Deck yet, staying off");
+            log("Windows Firewall has no rule for Sidelap yet, staying off");
         }
     }
 
@@ -431,7 +458,7 @@ impl Deck {
                     }
                     Err(error) => {
                         let problem = format!(
-                            "Something else is using port {}, probably the older Control Deck. Close it and this one starts by itself.",
+                            "Something else is using port {}, probably Control Deck, as this app was called before. Close it and this one starts by itself.",
                             self.port
                         );
                         if self.now().problem.replace(problem).is_none() {
@@ -488,7 +515,8 @@ impl Deck {
             needs_access: false,
             update: None,
             called: 0,
-            buttons: now.deck.written.clone(),
+            pages: now.deck.written.clone(),
+            rooms: now.rooms,
             earlier_buttons: now.earlier_buttons.clone(),
         }
     }
@@ -536,6 +564,7 @@ impl Deck {
         };
         match action {
             None => return say("The deck just changed. Try again."),
+            Some(Action::Card(_)) => return Ok(()),
             Some(Action::Keys(keys)) => pc::press(&keys)?,
             Some(Action::Text(text)) => pc::type_text(&text)?,
             Some(Action::App(app)) => self.laptop.run(move || pc::open_app(&app)).await?,
@@ -559,7 +588,23 @@ impl Deck {
             _ => media::play_pause,
         };
         let result = self.players.run(act).await;
+        self.after_music(&what, result).await
+    }
+
+    /// Something done to one player.
+    async fn music(&self, player: String, what: String, value: i64) -> Done {
+        let act = what.clone();
+        let result = self.players.run(move || media::act(&player, &act, value)).await;
+        self.after_music(&what, result).await
+    }
+
+    async fn after_music(&self, what: &str, result: Done<String>) -> Done {
         self.refresh().await;
+        if result.is_ok() {
+            // Players take a moment to say what they are on now.
+            sleep(Duration::from_millis(300)).await;
+            self.refresh().await;
+        }
         match result {
             Ok(how) => {
                 log(format!("{what} pressed: {how}"));
@@ -689,6 +734,34 @@ impl Deck {
                 let id = text("id")?;
                 self.start(phone, async move { deck.then_refresh(move || sound::toggle_app_mute(&id)).await });
             }
+            "music" => {
+                let (player, what, value) = (text("id")?, text("do")?, message["v"].as_f64().unwrap_or(0.0) as i64);
+                if !["play", "next", "previous", "seek", "shuffle", "repeat"].contains(&what.as_str()) {
+                    return None;
+                }
+                self.start(phone, async move { deck.music(player, what, value).await });
+            }
+            "session" => {
+                // Only one that phones were told about, never just any program.
+                let id = text("id")?;
+                let known = self.now().state["sessions"].as_array()?.iter().any(|session| session["id"] == *id);
+                let pid = id.parse().ok().filter(|_| known);
+                self.start(phone, async move {
+                    let found = match pid {
+                        Some(pid) => deck.laptop.run(move || Ok(open_apps::bring_process(pid))).await?,
+                        None => false,
+                    };
+                    if found { Ok(()) } else { say("Couldn't find its window on the laptop.") }
+                });
+            }
+            "room" => {
+                let length = |key: &str| message[key].as_f64().map(|n| n as f32).filter(|n| (0.0..5000.0).contains(n));
+                let room = Room { wide: length("w")?, high: length("h")?, sliders: length("sliders")?, gap: length("gap")? };
+                if room.wide < 100.0 || room.high - room.sliders < 60.0 {
+                    return None;
+                }
+                self.now().rooms[(room.wide > room.high) as usize] = room;
+            }
             "front" => {
                 let id = text("id")?;
                 self.start(phone, async move { deck.laptop.run(move || open_apps::to_front(&id)).await });
@@ -732,7 +805,7 @@ impl Deck {
     // --------------------------------------------------------------- one phone
 
     async fn talk(self: Arc<Self>, mut socket: WebSocket, from: IpAddr) {
-        let first = [self.deck_message(), self.current_state().await];
+        let first = [self.deck_message(), stamped(self.current_state().await)];
         for message in first {
             if socket.send(Message::text(message.to_string())).await.is_err() {
                 return;
@@ -779,6 +852,13 @@ impl Deck {
         }
         log("phone disconnected");
     }
+}
+
+/// With the laptop's own time, so a phone whose clock is off still knows how far a song is.
+fn stamped(mut state: Value) -> Value {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    state["now"] = json!(since.as_millis() as u64);
+    state
 }
 
 /// Calls and sound to the headphones, mic on. Returns what to put back, and anything worth saying.
@@ -832,7 +912,7 @@ impl Deck {
         if std::hint::black_box(wrong) == 0 {
             return Ok(());
         }
-        let text = "This link is out of date. Open Control Deck on the laptop and scan the code again.";
+        let text = "This link is out of date. Open Sidelap on the laptop and scan the code again.";
         Err((StatusCode::NOT_FOUND, text).into_response())
     }
 
@@ -844,6 +924,7 @@ impl Deck {
             .route("/{key}/icon.png", get(home_icon))
             .route("/{key}/app/{icon}", get(app_icon))
             .route("/{key}/mixer/{icon}", get(mixer_icon))
+            .route("/{key}/cover/{name}", get(cover_image))
             .route("/{key}/wallpaper.jpg", get(wallpaper_image))
             .with_state(self)
     }
@@ -854,7 +935,7 @@ const PAGE_HEADERS: [(header::HeaderName, &str); 3] =
 
 async fn front_page(State(deck): Shared) -> Response {
     let text = format!(
-        "Control Deck is running on {}.\n\nTo use it on a phone, open Control Deck on the laptop and scan the code.",
+        "Sidelap is running on {}.\n\nTo use it on a phone, open Sidelap on the laptop and scan the code.",
         deck.name
     );
     (PAGE_HEADERS, text).into_response()
@@ -909,6 +990,18 @@ async fn mixer_icon(State(deck): Shared, UrlPath((key, name)): UrlPath<(String, 
         return Err(not_found()); // before keeping anything for a made-up name
     }
     icon(&deck, app.clone(), move || sound::app_icon(&app)).await
+}
+
+async fn cover_image(State(deck): Shared, UrlPath((key, name)): UrlPath<(String, String)>) -> Answer {
+    deck.from_phone(&key)?;
+    let kept = deck.now().covers.iter().find(|(known, ..)| *known == name).cloned();
+    let (_, kind, bytes) = kept.ok_or_else(not_found)?;
+    let headers = [
+        (header::CONTENT_TYPE, kind),
+        (header::CACHE_CONTROL, "private, max-age=86400"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ];
+    Ok((headers, bytes).into_response())
 }
 
 /// The laptop's own wallpaper, so the glass has something to sit on.
@@ -1053,7 +1146,7 @@ mod tests {
     }
 
     fn deck(port: u16) -> Arc<Deck> {
-        let home = std::env::temp_dir().join(format!("control_deck_test_{}_{port}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("sidelap_test_{}_{port}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         Deck::new(home, port).unwrap()
     }
@@ -1149,12 +1242,12 @@ mod tests {
         let nearly = format!("{}{}", &key[..13], if key.ends_with('a') { 'b' } else { 'a' });
         let longer = format!("{key}a");
         for wrong in [nearly.as_str(), longer.as_str(), &key[..13], "x", &key.to_uppercase()] {
-            for file in ["", "ws", "icon.png", "app/0.png", "mixer/system.png", "wallpaper.jpg"] {
+            for file in ["", "ws", "icon.png", "app/0.png", "mixer/system.png", "cover/0", "wallpaper.jpg"] {
                 let (_, answer) = ask(Ipv4Addr::LOCALHOST, &deck, &format!("/{wrong}/{file}"), SOCKET).await.unwrap();
                 assert!(answer.starts_with("HTTP/1.1 404"), "{file}: {answer}");
             }
         }
-        for missing in ["app/0.png", "app/x.png", "mixer/nothing.png", "../data/key.txt", "%2e%2e/data/key.txt"] {
+        for missing in ["app/0.png", "app/x.png", "mixer/nothing.png", "cover/nothing", "../data/key.txt", "%2e%2e/data/key.txt"] {
             let (_, answer) = ask(Ipv4Addr::LOCALHOST, &deck, &format!("/{key}/{missing}"), "").await.unwrap();
             assert!(answer.starts_with("HTTP/1.1 404"), "{missing}: {answer}");
         }

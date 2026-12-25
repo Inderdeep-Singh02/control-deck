@@ -47,7 +47,7 @@ pub fn prepare() {
 }
 
 pub fn message(text: &str) {
-    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Control Deck"), MB_OK | MB_ICONINFORMATION) };
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Sidelap"), MB_OK | MB_ICONINFORMATION) };
 }
 
 // --------------------------------------------------------------- one at a time
@@ -59,8 +59,8 @@ pub struct OnlyOne {
 
 /// None if it is already running. That one then shows its window.
 pub fn only_one(port: u16) -> Option<OnlyOne> {
-    let show_name = HSTRING::from(format!("Local\\ControlDeckShow{port}"));
-    let only_one = unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\ControlDeck{port}"))) };
+    let show_name = HSTRING::from(format!("Local\\SidelapShow{port}"));
+    let only_one = unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\Sidelap{port}"))) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         if let Ok(show) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &show_name) } {
             allow_in_front(ASFW_ANY);
@@ -141,7 +141,7 @@ pub fn teller(tray: &TrayIcon) -> impl Fn(&str, &str) -> bool + Send + Sync + 's
 // ------------------------------------------------------------------- a new version
 
 /// This system's file on the download page.
-pub const DOWNLOAD: &str = "ControlDeck.exe";
+pub const DOWNLOAD: &str = "Sidelap.exe";
 
 /// Next to the program, so that putting it in place is only a change of name.
 pub fn download_spot() -> PathBuf {
@@ -192,11 +192,11 @@ pub fn clean_up() {
 
 // ------------------------------------------------------------------ the window
 
-/// The Control Deck window belonging to this process.
+/// The Sidelap window belonging to this process.
 pub fn find_window(process: u32) -> Option<HWND> {
     let mut previous = None;
     unsafe {
-        while let Ok(window) = FindWindowExW(None, previous, None, w!("Control Deck")) {
+        while let Ok(window) = FindWindowExW(None, previous, None, w!("Sidelap")) {
             let mut owner = 0;
             GetWindowThreadProcessId(window, Some(&mut owner));
             if owner == process && IsWindowVisible(window).as_bool() {

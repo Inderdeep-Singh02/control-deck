@@ -24,6 +24,27 @@ pub struct NetworkRow {
     pub approved: bool,
 }
 
+/// How much space a phone has for a page of the Deck, in its own pixels.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Room {
+    pub wide: f32,
+    pub high: f32,
+    /// How much of that the sliders across the top take.
+    pub sliders: f32,
+    pub gap: f32,
+}
+
+impl Default for Room {
+    /// An everyday iPhone, upright.
+    fn default() -> Self {
+        Self { wide: 362.0, high: 594.0, sliders: 114.0, gap: 10.0 }
+    }
+}
+
+impl Room {
+    pub const SIDEWAYS: Self = Self { wide: 640.0, high: 318.0, sliders: 58.0, gap: 8.0 };
+}
+
 /// Everything the window shows.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 pub struct Snapshot {
@@ -39,9 +60,11 @@ pub struct Snapshot {
     /// The laptop hasn't let us press keys and move the mouse yet. Only Macs ask for that.
     pub needs_access: bool,
     /// As written in deck.json.
-    pub buttons: Vec<Value>,
-    /// What they were before the person picked a ready-made layout.
+    pub pages: Vec<Value>,
+    /// What a page had before the person picked a ready-made layout.
     pub earlier_buttons: Vec<Value>,
+    /// The room the last phone had, upright and sideways.
+    pub rooms: [Room; 2],
     pub update: Option<Update>,
     /// How often the person asked for the window while it was open.
     pub called: u32,
@@ -57,9 +80,8 @@ pub enum Wish {
     Update,
     /// Have the laptop ask whether we may press keys.
     AskForAccess,
-    Buttons(Vec<Value>),
-    /// The same, but keeps the present ones to go back to.
-    Layout(Vec<Value>),
+    /// All pages as they should be, and buttons to keep as "Your earlier buttons".
+    Pages(Vec<Value>, Option<Vec<Value>>),
 }
 
 pub fn write_line<T: Serialize>(to: &mut impl Write, message: &T) -> std::io::Result<()> {
@@ -156,8 +178,7 @@ impl WindowProcess {
             Wish::Approve(id) => self.deck.approve(&id, true),
             Wish::Remove(id) => self.deck.approve(&id, false),
             Wish::LookAgain => self.deck.look_again(),
-            Wish::Buttons(buttons) => self.deck.change_buttons(&buttons, false),
-            Wish::Layout(buttons) => self.deck.change_buttons(&buttons, true),
+            Wish::Pages(pages, earlier) => self.deck.change_pages(&pages, earlier),
             Wish::Update => self.updates.install(),
             Wish::AskForAccess => host::ask_for_access(),
             Wish::StartByItself(on) => {

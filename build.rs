@@ -5,8 +5,8 @@ fn main() {
         // The icon and name Windows shows in Explorer, the taskbar and Task Manager.
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico");
-        res.set("FileDescription", "Control Deck");
-        res.set("ProductName", "Control Deck");
+        res.set("FileDescription", "Sidelap");
+        res.set("ProductName", "Sidelap");
         res.compile().expect("failed to embed icon");
     }
 }

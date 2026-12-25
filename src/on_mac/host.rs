@@ -33,7 +33,12 @@ pub const HOW_TO_QUIT: &str = "To turn it off, click its icon in the menu bar an
 
 /// Where deck.json and data are. An app on a Mac may not keep anything next to itself.
 pub fn home() -> PathBuf {
-    std::env::home_dir().unwrap_or_default().join("Library/Application Support/Control Deck")
+    let folder = std::env::home_dir().unwrap_or_default().join("Library/Application Support");
+    let (home, old) = (folder.join("Sidelap"), folder.join("Control Deck")); // its name up to version 0.2
+    if !home.exists() && old.exists() {
+        let _ = std::fs::rename(old, &home);
+    }
+    home
 }
 
 /// Macs need no other jobs from this program.
@@ -54,7 +59,7 @@ define_class!(
     // SAFETY: NSObject has no special rules for its subclasses, and Listener doesn't implement Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ControlDeckListener"]
+    #[name = "SidelapListener"]
     struct Listener;
 
     unsafe impl NSObjectProtocol for Listener {}
@@ -92,7 +97,7 @@ pub fn prepare() {
 }
 
 pub fn message(text: &str) {
-    notice("Control Deck", text);
+    notice("Sidelap", text);
 }
 
 /// A small message that doesn't hold anything up. Returns whether macOS took it.
@@ -120,7 +125,7 @@ pub struct OnlyOne {
 /// None if it is already running. That one then shows its window.
 pub fn only_one(port: u16) -> Option<OnlyOne> {
     // This folder belongs to this person alone.
-    let door = std::env::temp_dir().join(format!("control-deck-{port}"));
+    let door = std::env::temp_dir().join(format!("sidelap-{port}"));
     let start = || -> Result<Option<OnlyOne>> {
         std::fs::create_dir_all(home())?;
         let lock = File::create(home().join(format!("running-{port}")))?;
@@ -134,7 +139,7 @@ pub fn only_one(port: u16) -> Option<OnlyOne> {
         Ok(Some(only_one)) => return Some(only_one),
         Ok(None) => {}
         Err(error) => {
-            message(&format!("Control Deck can't start: {error}"));
+            message(&format!("Sidelap can't start: {error}"));
             return None;
         }
     }
@@ -214,7 +219,7 @@ pub fn teller(_tray: &TrayIcon) -> impl Fn(&str, &str) -> bool + Send + Sync + '
 // ------------------------------------------------------------------- a new version
 
 /// This system's file on the download page.
-pub const DOWNLOAD: &str = "Control-Deck.zip";
+pub const DOWNLOAD: &str = "Sidelap.zip";
 
 pub fn download_spot() -> PathBuf {
     home().join("update.zip")
@@ -231,9 +236,9 @@ pub fn change_to(new: &Path, arguments: &[String]) -> Result<()> {
     let app = program.ancestors().nth(3).filter(|app| app.extension().is_some_and(|kind| kind == "app"));
     // macOS runs a downloaded app from a made-up place until the person moves it somewhere.
     let app = app.filter(|app| !app.to_string_lossy().contains("/AppTranslocation/"));
-    let app = app.ok_or_else(|| Error::other("Move Control Deck to your Applications folder first."))?;
+    let app = app.ok_or_else(|| Error::other("Move Sidelap to your Applications folder first."))?;
     // Next to the app, so that putting it in place is only a change of name.
-    let folder = app.with_file_name(".Control Deck update");
+    let folder = app.with_file_name(".Sidelap update");
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir(&folder)?;
     let done = swap(app, new, &folder, arguments);
@@ -243,7 +248,7 @@ pub fn change_to(new: &Path, arguments: &[String]) -> Result<()> {
 
 fn swap(app: &Path, zip: &Path, folder: &Path, arguments: &[String]) -> Result<()> {
     run("/usr/bin/ditto", &["-x".as_ref(), "-k".as_ref(), zip.as_ref(), folder.as_ref()])?;
-    let (new, old) = (folder.join("Control Deck.app"), folder.join("old.app"));
+    let (new, old) = (folder.join("Sidelap.app"), folder.join("old.app"));
     run("/usr/bin/codesign", &["--verify".as_ref(), "--strict".as_ref(), new.as_ref()])?;
     std::fs::rename(app, &old)?;
     let start = || {

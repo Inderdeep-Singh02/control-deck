@@ -111,7 +111,7 @@ fn allowed() -> Done {
     if host::may_press_keys() {
         return Ok(());
     }
-    say("The Mac blocked that. Turn on Control Deck in System Settings > Privacy & Security > Accessibility.")
+    say("The Mac blocked that. Turn on Sidelap in System Settings > Privacy & Security > Accessibility.")
 }
 
 fn send(event: Option<CFRetained<CGEvent>>) -> Done {
@@ -499,7 +499,7 @@ pub fn wallpaper_path() -> Option<String> {
 /// A JPEG copy to use once, because Apple's own wallpapers are in a format we can't read ourselves.
 pub fn readable_wallpaper(path: &str) -> Option<String> {
     static COPIES: AtomicU32 = AtomicU32::new(0); // two phones may ask at the same time
-    let name = format!("control-deck-{}-{}.jpg", std::process::id(), COPIES.fetch_add(1, Ordering::Relaxed));
+    let name = format!("sidelap-{}-{}.jpg", std::process::id(), COPIES.fetch_add(1, Ordering::Relaxed));
     let copy = std::env::temp_dir().join(name).to_string_lossy().into_owned();
     let mut convert = Command::new("/usr/bin/sips");
     convert.args(["-s", "format", "jpeg", path, "--out", &copy]).stdout(Stdio::null()).stderr(Stdio::null());

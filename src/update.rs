@@ -16,9 +16,9 @@ use crate::journal::log;
 use crate::news::{Download, KEY, News, hex};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const NEWS: &str = "https://raw.githubusercontent.com/Inderdeep-Singh02/control-deck/main/update.txt";
+const NEWS: &str = "https://raw.githubusercontent.com/Inderdeep-Singh02/sidelap/main/update.txt";
 /// Where people can download it by hand.
-pub const PAGE: &str = "https://github.com/Inderdeep-Singh02/control-deck/releases";
+pub const PAGE: &str = "https://github.com/Inderdeep-Singh02/sidelap/releases";
 
 /// It looks when the window opens, and now and then for those who never open it.
 const AGAIN: Duration = Duration::from_secs(4 * 60 * 60);
@@ -165,7 +165,7 @@ fn agent(patience: Duration) -> Agent {
         .https_only(NEWS.starts_with("https:"))
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_global(Some(patience))
-        .user_agent("Control Deck");
+        .user_agent("Sidelap");
     config.build().into()
 }
 
