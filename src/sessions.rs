@@ -3,6 +3,7 @@
 //! Only reads the notes these tools keep about themselves: Claude Code writes one small file per
 //! session, and Codex a log per conversation. Nothing in them is changed, and no conversation is read.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,8 @@ pub struct Places {
     pub codex: PathBuf,
     /// When was looked for running commands, of which sessions, and which had one.
     looked: Mutex<Option<(Instant, Vec<u32>, Vec<u32>)>>,
+    /// {log: how long it was, and when its last entry is from}
+    entries: Mutex<HashMap<PathBuf, (u64, Option<SystemTime>)>>,
 }
 
 impl Places {
@@ -39,6 +42,7 @@ impl Places {
             claude: or("CLAUDE_CONFIG_DIR", ".claude").join("sessions"),
             codex: or("CODEX_HOME", ".codex").join("sessions"),
             looked: Mutex::default(),
+            entries: Mutex::default(),
         }
     }
 
@@ -110,10 +114,19 @@ impl Places {
                 days.extend(newest(month, 2));
             }
         }
+        let mut entries = self.entries.lock().unwrap();
+        let known = std::mem::take(&mut *entries);
         for day in days {
             for path in newest(day, 40) {
-                let changed = fs::metadata(&path).and_then(|file| file.modified());
-                let quiet = changed.ok().and_then(|at| at.elapsed().ok()).unwrap_or_default();
+                let Ok(file) = fs::metadata(&path) else { continue };
+                // While Codex has the file open, Windows can leave the date on it as it was.
+                let entry = match known.get(&path) {
+                    Some((length, at)) if *length == file.len() => *at,
+                    _ => last_entry(&path),
+                };
+                entries.insert(path.clone(), (file.len(), entry));
+                let changed = file.modified().ok().max(entry);
+                let quiet = changed.and_then(|at| at.elapsed().ok()).unwrap_or_default();
                 if quiet < CODEX_REMEMBERS {
                     found.extend(codex_session(&path, quiet));
                 }
@@ -156,6 +169,9 @@ fn folder(session: &Value) -> String {
 
 /// None for one that ended, and for one that was opened but never given anything to do.
 fn claude_session(note: &Value) -> Option<Value> {
+    if place(note).contains("/.claude-mem/") {
+        return None; // a helper that takes notes on the real ones, over and over
+    }
     let pid = note["pid"].as_u64()? as u32;
     let started = note["procStart"].as_str().and_then(|start| start.parse().ok());
     if !open_apps::is_running(pid, started) {
@@ -191,6 +207,29 @@ fn reason(waiting_for: &str) -> &'static str {
     } else {
         "Waiting for you"
     }
+}
+
+/// When the last entry of a log was written, as it says itself.
+fn last_entry(path: &Path) -> Option<SystemTime> {
+    let mut file = File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(TAIL))).ok()?;
+    let mut end = Vec::new();
+    file.take(TAIL).read_to_end(&mut end).ok()?;
+    let start = "{\"timestamp\":\"";
+    String::from_utf8_lossy(&end).lines().rev().find_map(|line| moment(line.strip_prefix(start)?.split('"').next()?))
+}
+
+/// "2026-12-25T18:45:31.123Z" as a moment.
+fn moment(text: &str) -> Option<SystemTime> {
+    let (day, time) = text.strip_suffix('Z')?.split_once('T')?;
+    let numbers = |text: &str, between| text.split(between).map(|part| part.parse().ok()).collect::<Option<Vec<u64>>>();
+    let [year, month @ 1..=12, day @ 1..=31] = numbers(day, '-')?[..] else { return None };
+    let [hour, minute, second] = numbers(time.split('.').next()?, ':')?[..] else { return None };
+    // Counted from March, so that a leap day is the last of its year.
+    let (year, month) = if month > 2 { (year, month - 3) } else { (year.checked_sub(1)?, month + 9) };
+    let days = (365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1).checked_sub(719_468)?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(((days * 24 + hour) * 60 + minute) * 60 + second))
 }
 
 fn codex_session(path: &Path, quiet: Duration) -> Option<Value> {
@@ -229,7 +268,7 @@ mod tests {
     fn places(name: &str) -> Places {
         let home = std::env::temp_dir().join(format!("sidelap_sessions_{}_{name}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
-        Places { claude: home.join("claude"), codex: home.join("codex"), looked: Mutex::default() }
+        Places { claude: home.join("claude"), codex: home.join("codex"), looked: Mutex::default(), entries: Mutex::default() }
     }
 
     fn done(places: Places) {
@@ -248,6 +287,9 @@ mod tests {
         };
         write("1.json", note("Old and done", "idle", 50_000));
         write("2.json", note("Busy", "busy", 60_000));
+        let mut helper = note("Taking notes", "busy", 70_000);
+        helper["cwd"] = json!("C:\\Users\\me\\.claude-mem\\observer-sessions\\1");
+        write("4.json", helper);
         let mut waits = note("Fix the basket", "waiting", 40_000);
         waits["waitingFor"] = json!("permission prompt");
         write("3.json", waits);
@@ -284,6 +326,37 @@ mod tests {
         let states: Vec<_> = found.iter().map(|one| (one["id"].as_str().unwrap(), one["status"].as_str().unwrap())).collect();
         assert_eq!(states, [("b", "working"), ("a", "done")]);
         assert_eq!(found[0]["name"], "site");
+        done(places);
+    }
+
+    #[test]
+    fn codex_is_at_work_even_if_its_file_looks_old() {
+        assert_eq!(moment("1970-01-02T00:00:01.5Z"), Some(UNIX_EPOCH + Duration::from_secs(86_401)));
+        assert_eq!(moment("2024-02-29T12:30:00Z"), Some(UNIX_EPOCH + Duration::from_secs(1_709_209_800)));
+        assert_eq!(moment("2026-12-25T18:45:31.123Z"), Some(UNIX_EPOCH + Duration::from_secs(1_798_224_331)));
+        for wrong in ["", "Z", "yesterday", "2026-13-01T00:00:00Z", "2026-12-25", "2026-12-25T18:45Z", "0000-01-01T00:00:00Z"] {
+            assert_eq!(moment(wrong), None, "{wrong}");
+        }
+
+        let places = places("late");
+        let day = places.codex.join("2026").join("12").join("25");
+        fs::create_dir_all(&day).unwrap();
+        // Entries as Codex writes them, with the time first.
+        let log = |id: &str, at: &str| {
+            let entry = |kind: &str, about: Value| format!("{{\"timestamp\":\"{at}\",\"type\":\"{kind}\",\"payload\":{about}}}\n");
+            let text = entry("session_meta", json!({"id": id, "cwd": "/home/me/site"})) + &entry("event_msg", json!({"type": "task_started"}));
+            let path = day.join(format!("rollout-{id}.jsonl"));
+            fs::write(&path, text).unwrap();
+            let old = SystemTime::now() - Duration::from_secs(5 * 60 * 60);
+            File::options().write(true).open(path).unwrap().set_modified(old).unwrap();
+        };
+        log("busy", "2999-01-01T00:00:00.000Z"); // surely not in the past
+        log("old", "2025-01-01T00:00:00.000Z");
+        for _ in 0..2 {
+            let found = places.read().unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!((&found[0]["id"], &found[0]["status"]), (&json!("busy"), &json!("working")));
+        }
         done(places);
     }
 

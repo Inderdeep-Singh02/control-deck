@@ -587,7 +587,7 @@ impl Deck {
         match action {
             None => return say("The deck just changed. Try again."),
             Some(Action::Card(_)) => return Ok(()),
-            Some(Action::Keys(keys)) => pc::press(&keys)?,
+            Some(Action::Keys(keys)) => self.laptop.run(move || pc::press_a_moment(&keys)).await?,
             Some(Action::Text(text)) => pc::type_text(&text)?,
             Some(Action::App(app)) => self.laptop.run(move || pc::open_app(&app)).await?,
             Some(Action::Open(target)) => self.laptop.run(move || pc::open_target(&target)).await?,

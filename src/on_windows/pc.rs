@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::{size_of, size_of_val};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, SIZE};
@@ -89,10 +90,13 @@ const KEYS: &[(&str, u16)] = &[
     ("volumemute", 0xAD), ("volumedown", 0xAE), ("volumeup", 0xAF),
     (";", 0xBA), ("=", 0xBB), ("plus", 0xBB), (",", 0xBC), ("-", 0xBD), (".", 0xBE), ("/", 0xBF), ("`", 0xC0),
     ("[", 0xDB), ("\\", 0xDC), ("]", 0xDD), ("'", 0xDE),
+    ("num0", 0x60), ("num1", 0x61), ("num2", 0x62), ("num3", 0x63), ("num4", 0x64), ("num5", 0x65), ("num6", 0x66),
+    ("num7", 0x67), ("num8", 0x68), ("num9", 0x69), ("num*", 0x6A), ("numplus", 0x6B), ("num-", 0x6D), ("num.", 0x6E),
+    ("num/", 0x6F), ("numlock", 0x90), ("scrolllock", 0x91),
 ];
 const EXTENDED_KEYS: &[u16] = &[
     0x5B, 0x5D, 0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x2C, 0xB0, 0xB1, 0xB2, 0xB3, 0xAD, 0xAE,
-    0xAF,
+    0xAF, 0x6F, 0x90,
 ];
 
 fn key_code(name: &str) -> Option<u16> {
@@ -149,6 +153,16 @@ pub fn press(combo: &str) -> Done {
     let codes = parse_keys(combo).map_err(Fault::Other)?;
     let down = codes.iter().map(|&code| key(code, false));
     send(&down.chain(codes.iter().rev().map(|&code| key(code, true))).collect::<Vec<_>>())
+}
+
+/// As long as a finger would. Games look at the keys once per picture and miss a shorter press.
+pub fn press_a_moment(combo: &str) -> Done {
+    let codes = parse_keys(combo).map_err(Fault::Other)?;
+    send(&codes.iter().map(|&code| key(code, false)).collect::<Vec<_>>())?;
+    std::thread::sleep(Duration::from_millis(45));
+    send(&codes.iter().rev().map(|&code| key(code, true)).collect::<Vec<_>>())?;
+    std::thread::sleep(Duration::from_millis(25)); // or two in a row would look like one
+    Ok(())
 }
 
 pub fn type_text(text: &str) -> Done {
@@ -686,6 +700,7 @@ mod tests {
         assert_eq!(parse_keys("alt+f24").unwrap(), [0x12, 0x87]);
         assert_eq!(parse_keys("ctrl+plus").unwrap(), [0x11, 0xBB]);
         assert_eq!(parse_keys("9").unwrap(), [0x39]);
+        assert_eq!(parse_keys("ctrl+num5").unwrap(), [0x11, 0x65]);
         for wrong in ["", "win+", "f0", "f25", "f05", "banana", "é", "ctrl++"] {
             assert!(parse_keys(wrong).is_err(), "{wrong}");
         }

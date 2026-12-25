@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -27,6 +28,9 @@ const FIRST: Duration = Duration::from_secs(20);
 const LONGEST: Duration = Duration::from_secs(30 * 60);
 /// Opening the window over and over doesn't ask over and over.
 const REST: Duration = Duration::from_secs(10);
+
+/// A download that brings nothing for this long won't go on.
+const STANDS_STILL: Duration = Duration::from_secs(60);
 
 /// What the window says about it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -182,21 +186,42 @@ fn look() -> Result<News, String> {
     News::read(&text, KEY).ok_or_else(|| "the answer isn't from the publisher".into())
 }
 
+/// Reads on a thread of its own, so that whoever waits can give up: a connection that was lost while
+/// the laptop slept says nothing. The last part is empty.
+fn in_parts(mut from: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
+    let (give, parts) = sync_channel(4);
+    std::thread::spawn(move || {
+        loop {
+            let mut part = vec![0; 1 << 16];
+            let read = from.read(&mut part).map(|length| {
+                part.truncate(length);
+                part
+            });
+            let last = read.as_ref().map_or(true, Vec::is_empty);
+            if give.send(read).is_err() || last {
+                break;
+            }
+        }
+    });
+    parts
+}
+
 /// Only succeeds if it is exactly the file that was announced.
 fn fetch(address: &str, what: &Download, to: &Path, progress: impl Fn(u8)) -> Result<(), String> {
     let trouble = |error: &dyn std::fmt::Display| format!("The download stopped: {error}");
-    let mut answer = agent(Duration::from_secs(20 * 60)).get(address).call().map_err(|error| trouble(&error))?;
-    let mut from = answer.body_mut().with_config().limit(what.size + 1).reader();
+    let answer = agent(Duration::from_secs(20 * 60)).get(address).call().map_err(|error| trouble(&error))?;
+    let parts = in_parts(answer.into_body().into_with_config().limit(what.size + 1).reader());
     let mut file = File::create(to).map_err(|error| format!("It can't be saved here: {error}"))?;
-    let (mut hasher, mut size, mut part) = (Sha256::new(), 0, vec![0; 1 << 16]);
+    let (mut hasher, mut size) = (Sha256::new(), 0);
     loop {
-        let length = from.read(&mut part).map_err(|error| trouble(&error))?;
-        if length == 0 {
+        let part = parts.recv_timeout(STANDS_STILL).map_err(|_| trouble(&"nothing came for a while"))?;
+        let part = part.map_err(|error| trouble(&error))?;
+        if part.is_empty() {
             break;
         }
-        file.write_all(&part[..length]).map_err(|error| format!("It can't be saved here: {error}"))?;
-        hasher.update(&part[..length]);
-        size += length as u64;
+        file.write_all(&part).map_err(|error| format!("It can't be saved here: {error}"))?;
+        hasher.update(&part);
+        size += part.len() as u64;
         progress((size * 100 / what.size.max(1)).min(100) as u8);
     }
     if size != what.size || hex(&hasher.finalize()) != what.sha256 {
@@ -213,6 +238,26 @@ mod tests {
 
     fn updates() -> Arc<Updates> {
         Arc::new(Updates { data: PathBuf::new(), found: Default::default(), asked: Default::default(), asking: Default::default() })
+    }
+
+    #[test]
+    fn a_download_comes_whole_and_never_hangs() {
+        let all: Vec<u8> = (0..200_000u32).map(|number| number as u8).collect();
+        let parts = in_parts(std::io::Cursor::new(all.clone()));
+        let mut got = Vec::new();
+        while let Some(part) = Some(parts.recv().unwrap().unwrap()).filter(|part| !part.is_empty()) {
+            got.extend(part);
+        }
+        assert_eq!(got, all);
+
+        struct Silent;
+        impl Read for Silent {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_secs(3));
+                Ok(0)
+            }
+        }
+        assert!(in_parts(Silent).recv_timeout(Duration::from_millis(50)).is_err());
     }
 
     #[test]

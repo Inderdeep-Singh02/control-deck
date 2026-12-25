@@ -174,7 +174,7 @@ and its own `buttons`. Each button has a `label`, a `"size": "2x1"` if it is lar
 | Action | Example | What it does |
 | --- | --- | --- |
 | `app` | `"app": "Chrome"` | Opens an app by its ID, or brings back the window you used last if it is already open |
-| `keys` | `"keys": "ctrl+shift+t"` | Presses a shortcut |
+| `keys` | `"keys": "ctrl+shift+t"` | Presses a shortcut. On Windows, `num0` to `num9` are the keys of the number block |
 | `open` | `"open": "https://youtube.com"` | Opens a website, file or folder |
 | `text` | `"text": "Thanks!"` | Types text |
 | `do` | `"do": "mic"` | `play`, `next`, `previous`, `mute`, `mic`, `lock` or `call` |

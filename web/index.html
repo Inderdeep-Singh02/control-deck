@@ -162,6 +162,7 @@
   .player .art { grid-area: art; display: grid; place-items: center; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: rgb(var(--tint) / 12%); color: var(--soft); }
   .player .art svg { width: 45%; height: 45%; max-width: 64px; }
   .player .art img { width: 100%; height: 100%; object-fit: cover; }
+  .player.film .art { aspect-ratio: 16 / 9; }
   .player .song { grid-area: song; min-width: 0; }
   .player .song > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .player .title { font-weight: 600; font-size: 16px; }
@@ -187,6 +188,7 @@
   /* One key high: the cover, the song and Play. */
   .player .inside { grid-template: "art song does" minmax(0, 1fr) / auto minmax(0, 1fr) auto; column-gap: 11px; padding: 0 12px; }
   .player .art { width: min(56px, 100cqh - 20px); }
+  .player.film .art { width: min(72px, (100cqh - 20px) * 16 / 9); }
   .player .seek, .player .does [data-does=shuffle], .player .does [data-does=repeat] { display: none; }
   @container (max-width: 400px) { .player .does [data-does=previous] { display: none; } }
   @container (max-width: 259px) {
@@ -201,6 +203,7 @@
   @container (min-height: 100px) {
     .player .inside { grid-template: "art song" minmax(0, 1fr) "art does" auto / auto minmax(0, 1fr); column-gap: 14px; padding: 10px 14px 8px 12px; }
     .player .art { width: auto; height: min(100cqh - 24px, 34cqw); }
+    .player.film .art { width: min((100cqh - 24px) * 16 / 9, 34cqw); height: auto; }
     .player .does { justify-content: space-evenly; }
     .player .does [data-does=previous], .player .does [data-does=next] { display: grid; }
   }
@@ -212,11 +215,13 @@
   @container (max-width: 259px) and (min-height: 170px) {
     .player .inside { grid-template: "art" minmax(0, 1fr) "song" auto "does" auto / minmax(0, 1fr); row-gap: 8px; padding: 12px; }
     .player .art { display: grid; width: auto; height: 100%; max-width: 100%; justify-self: center; }
+    .player.film .art { width: 100%; height: auto; max-height: 100%; }
   }
   /* Room for everything. */
   @container (min-width: 260px) and (min-height: 140px) {
     .player .inside { grid-template: "art song" minmax(0, 1fr) "seek seek" auto "does does" auto / auto minmax(0, 1fr); column-gap: 14px; row-gap: 2px; padding: 14px 16px 10px; }
     .player .art { height: min(100%, 45cqw); }
+    .player.film .art { width: min(45cqw, (100cqh - 108px) * 16 / 9); height: auto; }
     .player .seek { display: grid; }
     .player .song > .from { display: flex; }
     .player .does [data-does=shuffle], .player .does [data-does=repeat] { display: grid; }
@@ -235,6 +240,7 @@
   @container (min-width: 260px) and (min-height: 370px) {
     .player .inside { grid-template: "art" minmax(0, 1fr) "song" auto "seek" auto "does" auto / minmax(0, 1fr); row-gap: 10px; padding: 18px 20px 16px; }
     .player .art { height: auto; width: min(100%, 100cqh - 232px); justify-self: center; border-radius: 18px; box-shadow: 0 10px 30px #0006; }
+    .player.film .art { width: min(100%, (100cqh - 232px) * 16 / 9); }
     .player .title { font-size: 21px; }
     .player .artist { font-size: 16px; }
     .player .does button { width: 54px; height: 54px; border-radius: 27px; }
@@ -284,7 +290,7 @@
   #outputs { display: grid; gap: var(--gap); }
   #outputs .key { height: auto; min-height: 84px; padding: 6px 8px; }
   #outputs .key span { white-space: normal; line-height: 1.2; text-align: center; min-width: 0; }
-  #outputs .key b, #outputs .key small { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; font-weight: inherit; }
+  #outputs .key b, #outputs .key small { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; font-weight: inherit; padding-bottom: .2em; margin-bottom: -.2em; }
   #outputs .key small { font-size: 11.500px; opacity: .8; }
   #outputs .key small:not(:empty) { margin-top: 1px; }
   #outputs .key.two b { -webkit-line-clamp: 1; }
@@ -683,6 +689,11 @@
 <div id="toast" role="alert" hidden></div>
 
 <script>
+  // A browser from before 2023 can't lay this out, and may not even understand the script below.
+  var tooOld = window.CSS && CSS.supports && CSS.supports('container-type', 'size') ? '' : 'This browser is too old for Sidelap. Update it or try another one.';
+  if (tooOld) { document.getElementById('problem').textContent = tooOld; document.getElementById('problem').hidden = false; }
+</script>
+<script>
 const $ = id => document.getElementById(id);
 // icons.json, put in when the page is sent.
 const ICONS = {/*icons*/};
@@ -736,7 +747,7 @@ function setOnline(online) {
 }
 const linkSays = text => $('link').querySelector('span').textContent = text;
 
-function showProblem(text) { $('problem').textContent = text || ''; $('problem').hidden = !text; }
+function showProblem(text) { text ||= tooOld; $('problem').textContent = text || ''; $('problem').hidden = !text; }
 
 setInterval(() => {
   if (document.hidden || socket?.readyState === WebSocket.CLOSED) return;
@@ -1054,6 +1065,28 @@ function showApps(apps) {
 }
 
 // Sliders follow how far the finger moves, not where it lands, so a stray tap can't blast the volume.
+// On the Deck a quick swipe turns the page even where a slider is. A slow one, or one from its thumb, moves the slider.
+const Swipe = {
+  begin(event, slider) {
+    const thumb = slider.querySelector('.lens').getBoundingClientRect();
+    const onThumb = Math.abs(event.clientX - thumb.left - thumb.width / 2) < thumb.width / 2 + 10;
+    return slider.closest('#pages') && pages().length > 1 && event.pointerType !== 'mouse' && !onThumb
+      ? { x: event.clientX, at: event.timeStamp } : null;
+  },
+  // Whether the slider must stay where it is: it isn't known yet, or it was a swipe.
+  takes(from, event) {
+    const { swipe } = from;
+    if (!swipe || swipe.done) return !!swipe;
+    const moved = event.clientX - swipe.x, to = pageNow - Math.sign(moved);
+    if (event.type === 'pointermove' && event.timeStamp - swipe.at < 150) {
+      if (Math.abs(moved) < 36) return true;
+      if (pages()[to]) { swipe.done = true; $('pages').scrollTo({ left: to * $('pages').clientWidth, behavior: 'smooth' }); return true; }
+    }
+    from.swipe = null;
+    return false;
+  },
+};
+
 class Level {
   constructor(name, title, mark, onMark, isCard) {
     this.isCard = isCard; this.name = name; this.value = 0; this.busyUntil = 0;
@@ -1083,13 +1116,14 @@ class Level {
     }
     slider.onpointerdown = event => {
       slider.setPointerCapture(event.pointerId);
-      this.from = { x: event.clientX, value: this.value };
+      this.from = { x: event.clientX, value: this.value, swipe: Swipe.begin(event, slider) };
       slider.classList.add('held');
     };
     slider.onpointermove = event => {
-      if (this.from) this.choose(this.from.value + (event.clientX - this.from.x) / (slider.clientWidth - 44) * 100);
+      if (this.from && !Swipe.takes(this.from, event)) this.choose(this.from.value + (event.clientX - this.from.x) / (slider.clientWidth - 44) * 100);
     };
-    slider.onpointerup = slider.onpointercancel = () => { this.from = null; slider.classList.remove('held'); };
+    slider.onpointerup = event => { slider.onpointermove(event); slider.onpointercancel(); };
+    slider.onpointercancel = () => { this.from = null; slider.classList.remove('held'); };
     slider.onkeydown = event => {
       const step = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5 }[event.key];
       if (step) { event.preventDefault(); this.choose(this.value + step); }
@@ -1163,16 +1197,17 @@ class Player {
     const slider = this.part('.slider');
     slider.onpointerdown = event => {
       slider.setPointerCapture(event.pointerId);
-      this.held = { x: event.clientX, from: this.position(), to: null };
+      this.held = { x: event.clientX, from: this.position(), to: null, swipe: Swipe.begin(event, slider) };
       slider.classList.add('held');
     };
     slider.onpointermove = event => {
-      if (!this.held || !this.song?.length) return;
+      if (!this.held || !this.song?.length || (this.held.to == null && event.clientX === this.held.x) || Swipe.takes(this.held, event)) return;
       const to = this.held.from + (event.clientX - this.held.x) / (slider.clientWidth - 30) * this.song.length;
       this.held.to = Math.max(0, Math.min(this.song.length, to));
       this.tick();
     };
     slider.onpointerup = slider.onpointercancel = event => {
+      if (event.type === 'pointerup') slider.onpointermove(event);
       const to = this.held?.to;
       this.held = null; slider.classList.remove('held');
       if (to != null && event.type === 'pointerup') this.seek(to); else this.tick();
@@ -1233,7 +1268,7 @@ class Player {
   }
   showCover(cover) {
     this.cover = cover;
-    const clear = () => { this.element.classList.remove('covered'); this.part('.art').innerHTML = icon('note'); };
+    const clear = () => { this.element.classList.remove('covered', 'film'); this.part('.art').innerHTML = icon('note'); };
     if (!cover) return clear();
     const image = new Image(), address = `cover/${cover}`;
     image.alt = ''; image.draggable = false;
@@ -1243,6 +1278,7 @@ class Player {
       this.part('.art').replaceChildren(image);
       this.part('.haze').style.backgroundImage = softened(image);
       this.element.classList.add('covered');
+      this.element.classList.toggle('film', image.naturalWidth > image.naturalHeight * 1.2);
     };
     image.onerror = () => this.cover === cover && clear();
     image.src = address;
@@ -1265,7 +1301,7 @@ class Clock {
     this.tick();
   }
   tick() {
-    const now = new Date(), [time, day] = this.element.querySelector('.inside').children;
+    const now = new Date(Date.now() + skew), [time, day] = this.element.querySelector('.inside').children;
     // Without AM and PM, which would make it a lot smaller.
     time.textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[ap]\.?m\.?/i, '');
     day.textContent = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });

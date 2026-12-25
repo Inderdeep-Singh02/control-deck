@@ -84,7 +84,8 @@ pub fn set_output(id: &str) -> Done {
 pub fn find_output(name: &str) -> Option<String> {
     let name = name.to_lowercase();
     let mut every = outputs();
-    let place = every.iter().position(|output| output.name.to_lowercase().starts_with(&name));
+    let place = every.iter().position(|output| output.name.to_lowercase() == name);
+    let place = place.or_else(|| every.iter().position(|output| output.name.to_lowercase().starts_with(&name)));
     let place = place.or_else(|| every.iter().position(|output| name == "headphones" && output.kind == "headphones"))?;
     Some(every.swap_remove(place).id)
 }

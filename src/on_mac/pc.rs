@@ -154,6 +154,15 @@ fn media_key(number: u16, down: bool) -> Done {
 }
 
 pub fn press(combo: &str) -> Done {
+    press_for(combo, Duration::from_millis(10)) // nobody is faster, and some shortcuts miss it otherwise
+}
+
+/// As long as a finger would. Games look at the keys once per picture and miss a shorter press.
+pub fn press_a_moment(combo: &str) -> Done {
+    press_for(combo, Duration::from_millis(45))
+}
+
+fn press_for(combo: &str, time: Duration) -> Done {
     let mut codes = parse_keys(combo).map_err(Fault::Other)?;
     allowed()?;
     layout::adjust(&mut codes, letter_of);
@@ -163,7 +172,7 @@ pub fn press(combo: &str) -> Done {
             held |= modifier(code);
             if code >= MEDIA { media_key(code - MEDIA, true)? } else { key(code, true, held)? }
         }
-        std::thread::sleep(Duration::from_millis(10)); // nobody is faster, and some shortcuts miss it otherwise
+        std::thread::sleep(time);
         for &code in codes.iter().rev() {
             held &= !modifier(code);
             if code >= MEDIA { media_key(code - MEDIA, false)? } else { key(code, false, held)? }

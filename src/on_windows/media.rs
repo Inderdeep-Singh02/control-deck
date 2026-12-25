@@ -54,6 +54,42 @@ struct Song {
     cover: Option<String>,
 }
 
+/// Some players count on through a whole evening of songs, such as Apple Music in a browser, and so do
+/// live streams. The length they give grows as they play and says nothing about the song. In ms.
+#[derive(Default)]
+struct Growth {
+    position: i64,
+    length: i64,
+    /// How far both came in steps in which both grew, and how many those were.
+    moved: i64,
+    grown: i64,
+    steps: u32,
+    /// How far it came since the length last grew.
+    steady: i64,
+}
+
+impl Growth {
+    const SURE_AFTER: i64 = 20_000;
+    const OVER_AFTER: i64 = 60_000;
+
+    /// Takes the latest it said, and tells whether the length is such a one.
+    fn goes_on(&mut self, position: i64, length: i64) -> bool {
+        let (moved, grown) = (position - self.position, length - self.length);
+        if self.length == 0 || moved < 0 || grown < 0 {
+            *self = Self::default(); // another song, or someone went back
+        } else if moved > 0 && grown > 0 {
+            (self.moved, self.grown, self.steps, self.steady) = (self.moved + moved, self.grown + grown, self.steps + 1, 0);
+        } else if moved > 0 {
+            self.steady += moved;
+            if self.steady > Self::OVER_AFTER {
+                *self = Self::default();
+            }
+        }
+        (self.position, self.length) = (position, length);
+        self.steps > 1 && self.moved >= Self::SURE_AFTER && (6..=16).contains(&(self.grown * 10 / self.moved))
+    }
+}
+
 /// What a player says it is on and what its browser shows can differ, see youtube.rs.
 #[derive(Clone)]
 enum Shown {
@@ -75,6 +111,7 @@ thread_local! {
     /// What was playing most recently, which is what Play should bring back.
     static LAST: RefCell<HashMap<Id, String>> = RefCell::default();
     static SONGS: RefCell<HashMap<Id, Song>> = RefCell::default();
+    static GROWTH: RefCell<HashMap<Id, Growth>> = RefCell::default();
     static TABS: RefCell<HashMap<Id, Shown>> = RefCell::default();
     static LOOKED: RefCell<Option<(Tab, Instant, Option<Video>)>> = const { RefCell::new(None) };
     /// {app ID: its name}
@@ -200,7 +237,9 @@ pub fn read() -> Done<(Vec<Value>, Vec<Cover>)> {
     }
     let resumable = resumable_now(&players);
     players.sort_by_key(|player| (!player.playing, !resumable.contains(&player.id)));
-    SONGS.with_borrow_mut(|songs| songs.retain(|id, _| players.iter().any(|player| player.id == *id)));
+    let is_there = |id: &Id| players.iter().any(|player| player.id == *id);
+    SONGS.with_borrow_mut(|songs| songs.retain(|id, _| is_there(id)));
+    GROWTH.with_borrow_mut(|growth| growth.retain(|id, _| is_there(id)));
     let mut covers = Vec::new();
     // One that doesn't answer is just opening or closing.
     let songs = players.iter().filter_map(|player| song(player, &mut covers).ok()).collect();
@@ -242,7 +281,9 @@ fn song(player: &Player, covers: &mut Vec<Cover>) -> Done<Value> {
 
     let (controls, time) = (info.Controls()?, session.GetTimelineProperties()?);
     let (start, end) = (time.StartTime()?.duration, time.EndTime()?.duration);
-    let length = Some((end - start) / 10_000).filter(|length| (1..LONGEST).contains(length));
+    let (position, length) = ((time.Position()?.duration - start) / 10_000, (end - start) / 10_000);
+    let goes_on = GROWTH.with_borrow_mut(|growth| growth.entry(player.id).or_default().goes_on(position, length));
+    let length = Some(length).filter(|length| (1..LONGEST).contains(length) && !goes_on);
     let can = |answer: windows::core::Result<bool>| answer.unwrap_or(false);
     let shuffle = info.IsShuffleActive().and_then(|on| on.Value()).ok().filter(|_| can(controls.IsShuffleEnabled()));
     let repeat = info.AutoRepeatMode().and_then(|mode| mode.Value()).ok().filter(|_| can(controls.IsRepeatEnabled()));
@@ -251,7 +292,7 @@ fn song(player: &Player, covers: &mut Vec<Cover>) -> Done<Value> {
         "id": player.id.to_string(), "app": name_of(player), "playing": player.playing,
         "title": title, "artist": artist, "album": album, "cover": cover,
         // Where it was at that moment. It has moved on since if it is playing.
-        "position": (time.Position()?.duration - start) / 10_000,
+        "position": position,
         "at": (time.LastUpdatedTime()?.universal_time / 10_000 - EPOCHS_APART).max(0),
         "speed": info.PlaybackRate().and_then(|rate| rate.Value()).unwrap_or(1.0),
         "length": length,
@@ -547,6 +588,29 @@ mod tests {
         for other in [&b""[..], b"<svg onload=x>", b"<html>", b"RIFF1234WAVE"] {
             assert_eq!(picture_kind(other), None);
         }
+    }
+
+    #[test]
+    fn a_length_that_grows_is_none() {
+        let play = |growth: &mut Growth, steps: &[(i64, i64)]| -> Vec<bool> {
+            steps.iter().map(|(position, length)| growth.goes_on(position * 100, length * 100)).collect()
+        };
+        // Apple Music in Chrome, as measured in https://github.com/ersinkoc/phonebox/issues/2307
+        let mut growth = Growth::default();
+        let evening = [(21601, 24463), (21804, 24663), (22203, 25005), (22203, 25005), (23152, 26003), (25014, 27824)];
+        assert_eq!(play(&mut growth, &evening), [false, false, true, true, true, true]);
+        // A video in the same browser afterwards.
+        assert_eq!(play(&mut growth, &[(0, 6000), (100, 6000), (300, 6000)]), [false; 3]);
+
+        // An album: every song starts again and has its own length.
+        let album = [(0, 2000), (1000, 2000), (1990, 2000), (0, 3100), (1500, 3100), (3090, 3100), (10, 3200), (900, 3200)];
+        assert_eq!(play(&mut Growth::default(), &album), [false; 8]);
+        // Skipping fast through ever longer songs, and one that goes on where it was left.
+        assert_eq!(play(&mut Growth::default(), &[(0, 100), (0, 900), (0, 1900), (10, 2900), (700, 9000), (800, 9000)]), [false; 6]);
+        // A live stream that ended and can now be watched from the start.
+        let mut growth = Growth::default();
+        assert_eq!(play(&mut growth, &[(100, 110), (200, 210), (320, 330)]), [false, false, true]);
+        assert_eq!(play(&mut growth, &[(700, 330), (1000, 330)]), [true, false]);
     }
 
     #[test]

@@ -153,11 +153,18 @@ pub fn set_output(id: &str) -> Done {
     Ok(())
 }
 
-/// The connected output whose name starts with this, or None.
+/// The connected output with this name, or else one whose name starts with it.
 pub fn find_output(name: &str) -> Option<String> {
+    let mut every = outputs().ok()?;
+    let place = best(every.iter().map(|output| [output.short.as_str(), output.full.as_str()]), name)?;
+    Some(every.swap_remove(place).id)
+}
+
+/// "Speakers" is not "Speakers 2", unless there is nothing closer.
+fn best<'a>(every: impl Iterator<Item = [&'a str; 2]> + Clone, name: &str) -> Option<usize> {
     let name = name.to_lowercase();
-    let matches = |text: &str| text.to_lowercase().starts_with(&name);
-    outputs().ok()?.into_iter().find(|output| matches(&output.short) || matches(&output.full)).map(|output| output.id)
+    let same = every.clone().position(|names| names.iter().any(|known| known.to_lowercase() == name));
+    same.or_else(|| every.clone().position(|names| names.iter().any(|known| known.to_lowercase().starts_with(&name))))
 }
 
 // --------------------------------------------------------------------- mixer
@@ -348,5 +355,13 @@ mod tests {
         assert_eq!(short_name("1 - G27q-30", "1 - G27q-30 (NVIDIA High Definition Audio)"), "G27q-30");
         assert_eq!(short_name("", "Speakers (USB)"), "Speakers");
         assert_eq!(short_name("Left - Right", ""), "Left - Right");
+    }
+
+    #[test]
+    fn the_closest_output_is_taken() {
+        let every = [["Speakers 2", "Speakers 2 (USB)"], ["Speakers", "Speakers (Realtek)"], ["Headset", "Headset (Buds)"]];
+        let find = |name| best(every.iter().copied(), name);
+        assert_eq!([find("speakers"), find("Speakers 2"), find("head"), find("Speakers (Real")], [Some(1), Some(0), Some(2), Some(1)]);
+        assert_eq!(find("Monitor"), None);
     }
 }
