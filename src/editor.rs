@@ -1,4 +1,8 @@
 //! The window's layout editor: the Deck's pages as the phone shows them, and what can be put on them.
+//! Next to it there are layouts and themes to choose from, see gallery.rs.
+
+mod drawing;
+mod gallery;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -15,11 +19,12 @@ use serde_json::{Value, json};
 use crate::controls::{self, App, CARDS, CONTROLS, Layout};
 use crate::grid::{self, Size};
 use crate::link::{Room, Snapshot, Wish};
-use crate::window::{AMBER, BLUE_HOVER, CARD, CONTROL, CONTROL_HOVER, EDGE, MUTED, TEXT, quiet, semibold, text_button, wish};
+use crate::window::{AMBER, BLUE_HOVER, CARD, CONTROL, EDGE, MUTED, TEXT, semibold, text_button, wish};
+use crate::themes::{self, Theme};
 use crate::{buttons, pc, symbols};
 
 /// What the window grows to, so the phone and the list fit next to each other.
-pub const WINDOW: Vec2 = vec2(860.0, 680.0);
+pub const WINDOW: Vec2 = vec2(860.0, 740.0);
 /// With less than this there is only room for one of the two.
 const SIDE_BY_SIDE: f32 = 660.0;
 const LIST: f32 = 330.0;
@@ -99,10 +104,10 @@ impl Shelf {
     }
 
     /// What the phone shows on this button.
-    fn paint(&mut self, ui: &Ui, button: &Value, centre: Pos2, side: f32) {
+    fn paint(&mut self, ui: &Ui, button: &Value, centre: Pos2, side: f32, ink: Color32) {
         let named = button["icon"].as_str();
         let (None, Some(app)) = (named, button["app"].as_str()) else {
-            return symbols::paint(ui, named.unwrap_or("key"), centre, side, TEXT);
+            return symbols::paint(ui, named.unwrap_or("key"), centre, side, ink);
         };
         match self.pictures.get(app) {
             Some(Some(texture)) => {
@@ -110,7 +115,7 @@ impl Shelf {
                 let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 ui.painter().image(texture.id(), Rect::from_center_size(centre, size), whole, Color32::WHITE);
             }
-            Some(None) => symbols::paint(ui, "app", centre, side, MUTED),
+            Some(None) => symbols::paint(ui, "app", centre, side, drawing::quieter(ink)),
             None => {
                 // Enough for the largest place it is shown in.
                 let pixels = (44.0 * ui.pixels_per_point()).round() as u32;
@@ -172,6 +177,7 @@ struct Measure {
     columns: usize,
     cell: Vec2,
     gap: f32,
+    scale: f32,
 }
 
 impl Measure {
@@ -179,7 +185,7 @@ impl Measure {
         let high = room.high - if sliders { room.sliders } else { 0.0 };
         let (columns, row) = grid::arrange(room.wide, high, room.gap, sizes);
         let wide = (room.wide - room.gap * (columns - 1) as f32) / columns as f32;
-        Self { columns, cell: vec2(wide, row) * scale, gap: room.gap * scale }
+        Self { columns, cell: vec2(wide, row) * scale, gap: room.gap * scale, scale }
     }
 
     fn place(&self, (column, row): Size, (wide, high): Size) -> Rect {
@@ -220,16 +226,28 @@ enum List {
     Apps,
     Controls,
     Cards,
-    Layouts,
 }
 
 /// A heading, and what is under it: its full name and the button.
 type Group = (Option<&'static str>, Vec<(String, Value)>);
 
-const LISTS: [(&str, List); 4] =
-    [("Apps", List::Apps), ("Controls", List::Controls), ("Cards", List::Cards), ("Layouts", List::Layouts)];
+const LISTS: [(&str, List); 3] = [("Apps", List::Apps), ("Controls", List::Controls), ("Cards", List::Cards)];
+
+/// What the window shows of all this.
+#[derive(Clone, Copy, PartialEq)]
+pub enum View {
+    /// The ready-made layouts.
+    Gallery,
+    /// One of them.
+    Layout(usize),
+    Edit,
+    Themes,
+}
 
 pub struct Editor {
+    /// How the person got where they are, which is last. Back goes the same way.
+    trail: Vec<View>,
+    theme: &'static Theme,
     pages: Vec<Page>,
     /// The page on the phone's screen.
     open: usize,
@@ -321,8 +339,10 @@ fn stepper(ui: &mut Ui, name: &str, value: usize, smallest: usize) -> usize {
 }
 
 impl Editor {
-    pub fn new(context: &Context, lively: bool) -> Self {
+    pub fn new(context: &Context, lively: bool, view: View) -> Self {
         Self {
+            trail: vec![view],
+            theme: themes::named(""),
             pages: Vec::new(),
             open: 0,
             last_id: 0,
@@ -427,12 +447,23 @@ impl Editor {
     pub fn show(&mut self, ui: &mut Ui, now: &Snapshot) -> bool {
         self.shelf.take_answers(ui.ctx());
         self.keep_up(now);
+        self.theme = themes::named(&now.theme);
         if self.pages.is_empty() {
             return true; // the deck is still making its first buttons
         }
         let wide = ui.available_width() >= SIDE_BY_SIDE;
         self.adding &= !wide;
-        let mut stay = !self.header(ui);
+        let view = *self.trail.last().unwrap_or(&View::Edit);
+        let mut stay = !self.header(ui, view);
+        if view != View::Edit {
+            ui.add_space(4.0);
+            match view {
+                View::Gallery => self.gallery(ui, now),
+                View::Layout(at) => self.layout_page(ui, now, at),
+                View::Themes | View::Edit => self.themes(ui, now),
+            }
+            return stay || self.leave();
+        }
         ui.add_space(4.0);
         if !stay && self.adding {
             (self.adding, stay) = (false, true);
@@ -445,10 +476,10 @@ impl Editor {
             let side = Rect::from_min_max(pos2(line, all.top()), all.max);
             ui.scope_builder(UiBuilder::new().max_rect(side), |ui| {
                 self.details(ui);
-                self.lists(ui, now);
+                self.lists(ui);
             });
         } else if self.adding {
-            self.lists(ui, now);
+            self.lists(ui);
         } else {
             let foot = if matches!(self.chosen, Some(Chosen::Tile(_))) { 112.0 } else { 66.0 };
             let phone = Rect::from_min_max(all.min, pos2(all.right(), all.bottom() - foot));
@@ -464,19 +495,39 @@ impl Editor {
                 ui.ctx().request_repaint_after_secs(0.3);
             }
         }
-        stay
+        stay || self.leave()
+    }
+
+    /// Goes one step back. Returns false if that was the first.
+    fn leave(&mut self) -> bool {
+        self.trail.pop();
+        self.chosen = None;
+        !self.trail.is_empty()
+    }
+
+    fn go_back(&mut self) {
+        if let Some(before) = self.undo.pop() {
+            self.fill(&before);
+            self.send(Wish::Pages(before, None));
+        }
     }
 
     /// Returns whether the person wants to go back.
-    fn header(&mut self, ui: &mut Ui) -> bool {
+    fn header(&mut self, ui: &mut Ui, view: View) -> bool {
         let mut back = ui.input(|input| input.key_pressed(Key::Escape));
-        let title = if self.adding { "Add to this page" } else { "Layout" };
-        let mut undo = false;
+        let title = match view {
+            View::Gallery => "Choose a layout",
+            View::Layout(at) => self.shelf.layouts.get(at).map_or("Layout", |layout| layout.name),
+            View::Themes => "Theme",
+            View::Edit if self.adding => "Add to this page",
+            View::Edit => "Edit layout",
+        };
+        let (mut undo, mut gallery) = (false, false);
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), Flow::left_to_right(Align::Center), |ui| {
             back |= icon_button(ui, "back", "Back", false).clicked();
             ui.label(RichText::new(title).size(17.0).family(semibold()));
             ui.with_layout(Flow::right_to_left(Align::Center), |ui| {
-                if self.adding {
+                if self.adding || view != View::Edit {
                     return;
                 }
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -486,12 +537,20 @@ impl Editor {
                     }
                 }
                 ui.add_space(6.0);
+                if self.trail.len() == 1 {
+                    gallery = text_button(ui, "Ready-made", MUTED, "Ready-made layouts".into()).clicked();
+                    ui.add_space(8.0);
+                }
                 undo = !self.undo.is_empty() && text_button(ui, "Undo", MUTED, "Undo".into()).clicked();
             });
         });
-        if undo && let Some(before) = self.undo.pop() {
-            self.fill(&before);
-            self.send(Wish::Pages(before, None));
+        if undo {
+            self.go_back();
+        }
+        if gallery {
+            self.finish_renaming();
+            self.trail.insert(0, View::Gallery);
+            self.trail.pop();
         }
         back
     }
@@ -508,12 +567,12 @@ impl Editor {
         let scale = (space.width() / whole.x).min(space.height() / whole.y).min(1.4);
         let screen = Rect::from_center_size(space.center(), whole * scale);
         self.screen = screen;
-        ui.painter().rect_filled(screen, 24.0 * scale, CARD);
-        ui.painter().rect_stroke(screen, 24.0 * scale, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+        drawing::screen(ui, self.theme, screen, 24.0 * scale);
+        ui.painter().rect_stroke(screen, 24.0 * scale, Stroke::new(1.0, EDGE), StrokeKind::Outside);
         let inside = screen.shrink(EDGES * scale);
         let sliders = if self.page().sliders { room.sliders * scale } else { 0.0 };
         if sliders > 0.0 {
-            self.sliders(ui, Rect::from_min_size(inside.min, vec2(inside.width(), sliders - room.gap * scale)));
+            self.sliders(ui, Rect::from_min_size(inside.min, vec2(inside.width(), sliders - room.gap * scale)), scale);
         }
         let keys = Rect::from_min_max(inside.min + vec2(0.0, sliders), inside.max);
         let id = self.page().id;
@@ -566,29 +625,17 @@ impl Editor {
         ui.add_space(2.0);
     }
 
-    fn sliders(&mut self, ui: &mut Ui, rect: Rect) {
+    fn sliders(&mut self, ui: &mut Ui, rect: Rect, scale: f32) {
         let response = ui.interact(rect, ui.scope_id().with("sliders"), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Volume and brightness"));
         let chosen = self.chosen == Some(Chosen::Sliders);
-        self.shape(ui, rect, response.hovered(), chosen || response.has_focus());
-        let (one, two) = if rect.width() > rect.height() * 5.0 {
-            rect.split_left_right_at_fraction(0.5)
-        } else {
-            rect.split_top_bottom_at_fraction(0.5)
-        };
-        slider(ui, one, "sound", 0.45);
-        slider(ui, two, "sun", 0.7);
+        drawing::sliders(ui, self.theme, rect, scale, response.hovered());
+        if chosen || response.has_focus() {
+            drawing::outline(ui, self.theme, rect, scale);
+        }
         if response.clicked() {
             self.finish_renaming();
             self.chosen = (!chosen).then_some(Chosen::Sliders);
-        }
-    }
-
-    fn shape(&self, ui: &Ui, rect: Rect, lit: bool, chosen: bool) {
-        let round = (rect.height() * 0.2).min(16.0);
-        ui.painter().rect_filled(rect, round, if lit { CONTROL_HOVER } else { CONTROL });
-        if chosen {
-            ui.painter().rect_stroke(rect, round, Stroke::new(2.0, BLUE_HOVER), StrokeKind::Inside);
         }
     }
 
@@ -605,7 +652,7 @@ impl Editor {
         let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), height.max(1.0)), Sense::hover());
         if places.is_empty() {
             let (middle, font) = (self.screen.center(), FontId::proportional(14.0));
-            ui.painter().text(middle, Align2::CENTER_CENTER, "Nothing here yet", font, MUTED);
+            ui.painter().text(middle, Align2::CENTER_CENTER, "Nothing here yet", font, drawing::quieter(self.theme.ink));
         }
         let (scope, pointer) = (ui.scope_id(), ui.input(|input| input.pointer.interact_pos()));
         let seconds = if self.lively { 0.16 } else { 0.0 };
@@ -629,7 +676,8 @@ impl Editor {
             }
             if changing == Some(false) {
                 // Painted later, above everything. This is where it will land.
-                ui.painter().rect_stroke(rect, 12, Stroke::new(1.5, EDGE), StrokeKind::Inside);
+                let edge = Stroke::new(1.5, self.theme.ink.gamma_multiply(0.3));
+                ui.painter().rect_stroke(rect, 12, edge, StrokeKind::Inside);
                 continue;
             }
             let chosen = self.chosen == Some(Chosen::Tile(tile.id));
@@ -646,11 +694,16 @@ impl Editor {
                 let grip = (from - goal.min) / goal.size();
                 started = Some(Move { id: tile.id, resizing: handle.drag_started(), grip, before: self.written(), new: false, measure: Some(measure) });
             }
-            self.tile(ui, index, rect, lit || changing.is_some(), chosen || response.has_focus());
+            let button = &self.pages[open].tiles[index].button;
+            drawing::tile(ui, &mut self.shelf, self.theme, button, rect, scale, lit || changing.is_some());
+            if chosen || response.has_focus() {
+                drawing::outline(ui, self.theme, rect, scale);
+            }
             if lit || chosen || changing.is_some() {
                 let end = rect.max - Vec2::splat(6.0);
+                let ink = if button["card"].is_string() { self.theme.card_ink } else { self.theme.ink };
                 for reach in [4.0, 9.0] {
-                    let stroke = Stroke::new(1.5, if handle.hovered() || handle.dragged() { TEXT } else { MUTED });
+                    let stroke = Stroke::new(1.5, if handle.hovered() || handle.dragged() { ink } else { drawing::quieter(ink) });
                     ui.painter().line_segment([end - vec2(reach, 0.0), end - vec2(0.0, reach)], stroke);
                 }
             }
@@ -700,7 +753,8 @@ impl Editor {
                 let layer = LayerId::new(Order::Tooltip, ui.scope_id().with("held"));
                 ui.scope_builder(UiBuilder::new().layer_id(layer).max_rect(ui.ctx().content_rect()), |ui| {
                     ui.set_clip_rect(ui.ctx().content_rect());
-                    self.tile(ui, index, rect, true, false);
+                    let button = &self.pages[self.open].tiles[index].button;
+                    drawing::tile(ui, &mut self.shelf, self.theme, button, rect, measure.scale, true);
                 });
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
@@ -720,59 +774,6 @@ impl Editor {
         }
         self.save(moving.before, None);
         ui.ctx().request_repaint();
-    }
-
-    fn tile(&mut self, ui: &Ui, index: usize, rect: Rect, lit: bool, chosen: bool) {
-        self.shape(ui, rect, lit, chosen);
-        let button = &self.pages[self.open].tiles[index].button.clone();
-        let name = button["label"].as_str().unwrap_or_default();
-        let painter = ui.painter();
-        let (high, wide) = (rect.height(), rect.width());
-        match button["card"].as_str() {
-            Some(card @ ("volume" | "brightness")) => {
-                slider(ui, rect, if card == "volume" { "sound" } else { "sun" }, 0.55);
-            }
-            Some("music") => {
-                let side = (high - 18.0).min(wide * 0.36).min(110.0);
-                let cover = Rect::from_min_size(rect.min + Vec2::splat(9.0), Vec2::splat(side));
-                painter.rect_filled(cover, 8, Color32::from_white_alpha(12));
-                symbols::paint(ui, "note", cover.center(), side * 0.46, MUTED);
-                let text = line(ui, name, FontId::proportional(12.5), TEXT, rect.right() - cover.right() - 18.0);
-                let below = pos2(cover.right() + 10.0, cover.top() + (side - text.size().y) / 2.0);
-                painter.galley(below, text, TEXT);
-                if high > 120.0 {
-                    let middle = pos2(rect.center().x, (cover.bottom() + rect.bottom()) / 2.0);
-                    for (sign, at) in [("previous", -1.0), ("play", 0.0), ("next", 1.0)] {
-                        symbols::paint(ui, sign, middle + vec2(at * wide * 0.2, 0.0), 19.0, TEXT);
-                    }
-                }
-            }
-            Some("clock") => {
-                let font = FontId::proportional((wide * 0.27).min(high * 0.5));
-                painter.text(rect.center(), Align2::CENTER_CENTER, "10:09", font, TEXT);
-            }
-            Some("processor" | "memory" | "graphics" | "disk" | "network") => {
-                let text = line(ui, name, FontId::proportional(12.5), TEXT, wide - 20.0);
-                painter.galley(rect.min + vec2(11.0, 8.0), text, TEXT);
-                let wave = |part: f32| {
-                    let up = (part * 11.0).sin() * 0.35 + (part * 23.0).sin() * 0.2;
-                    pos2(rect.left() + 11.0 + part * (wide - 22.0), rect.bottom() - high * 0.24 - up * high * 0.16)
-                };
-                painter.line((0..=24).map(|step| wave(step as f32 / 24.0)).collect(), Stroke::new(1.5, MUTED));
-            }
-            _ => {
-                let text = line(ui, name, FontId::proportional(11.5), TEXT, wide - 8.0);
-                // A little less room for the name on a small picture of a phone.
-                let foot = if high < 46.0 { 0.0 } else { text.size().y + 6.0 };
-                let picture = ((high - foot).min(wide) * 0.46).clamp(12.0, 44.0);
-                if foot > 0.0 {
-                    let at = pos2(rect.center().x - text.size().x / 2.0, rect.bottom() - 5.0 - text.size().y);
-                    painter.galley(at, text, TEXT);
-                }
-                let middle = pos2(rect.center().x, rect.top() + (high - foot) / 2.0 + if foot > 0.0 { 1.0 } else { 0.0 });
-                self.shelf.paint(ui, button, middle, picture);
-            }
-        }
     }
 
     // ----------------------------------------------------------- what was clicked
@@ -893,7 +894,7 @@ impl Editor {
 
     // --------------------------------------------------------------------- the lists
 
-    fn lists(&mut self, ui: &mut Ui, now: &Snapshot) {
+    fn lists(&mut self, ui: &mut Ui) {
         let field = TextEdit::singleline(&mut self.search).hint_text("Search, or type a website or shortcut");
         let field = field.desired_width(f32::INFINITY).background_color(CONTROL).margin(Margin::symmetric(12, 9));
         let field = ui.add(field);
@@ -911,9 +912,6 @@ impl Editor {
                     }
                 }
             });
-            if self.list == List::Layouts {
-                return self.layouts(ui, now);
-            }
         }
         // Which list it is, so each keeps its own scroll position.
         let list = (search.is_empty(), self.list as u8);
@@ -994,7 +992,7 @@ impl Editor {
                 ui.painter().rect_filled(rect, 10, CARD);
             }
             let middle = rect.center().y;
-            self.shelf.paint(ui, &button, pos2(rect.left() + 22.0, middle), 24.0);
+            self.shelf.paint(ui, &button, pos2(rect.left() + 22.0, middle), 24.0, TEXT);
             let text = line(ui, name, FontId::proportional(14.0), TEXT, rect.width() - 92.0);
             ui.painter().galley(pos2(rect.left() + 46.0, middle - text.size().y / 2.0), text, TEXT);
             let (mark, colour) = if there { ("check", BLUE_HOVER) } else { ("plus", if lit { TEXT } else { MUTED }) };
@@ -1021,75 +1019,10 @@ impl Editor {
         }
     }
 
-    fn layouts(&mut self, ui: &mut Ui, now: &Snapshot) {
-        if self.shelf.apps.is_none() {
-            return quiet(ui, "Looking for your apps", MUTED);
-        }
-        let present = self.page().buttons();
-        // Once a layout was picked, only buttons the person arranged themselves are worth keeping.
-        let ready_made = present.is_empty() || self.shelf.layouts.iter().any(|layout| layout.buttons == present);
-        let mut choices: Vec<(&str, Vec<Value>)> = Vec::new();
-        if !now.earlier_buttons.is_empty() && now.earlier_buttons != present {
-            choices.push(("Your earlier buttons", now.earlier_buttons.clone()));
-        }
-        choices.extend(self.shelf.layouts.iter().map(|layout| (layout.name, layout.buttons.clone())));
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for (name, buttons) in choices {
-                if self.layout(ui, name, &buttons, buttons == present) {
-                    self.finish_renaming();
-                    let before = self.written();
-                    self.page().tiles = self.tiles(&buttons);
-                    self.chosen = None;
-                    self.save(before, (!ready_made).then(|| present.clone()));
-                    self.adding = false;
-                }
-            }
-        });
-    }
-
-    /// A card with a layout's name and its first few buttons. Returns whether it was picked.
-    fn layout(&mut self, ui: &mut Ui, name: &str, buttons: &[Value], present: bool) -> bool {
-        const SMALL: f32 = 19.0;
-        const STEP: f32 = 31.0;
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width() - 10.0, 74.0), Sense::click());
-        response.widget_info(|| WidgetInfo::selected(Role::Button, true, present, format!("{name} layout")));
-        let lit = response.hovered() || response.has_focus();
-        ui.painter().rect_filled(rect, 14, if lit { CONTROL } else { CARD });
-        let edge = if present { Stroke::new(1.5, BLUE_HOVER) } else { Stroke::new(1.0, EDGE) };
-        ui.painter().rect_stroke(rect, 14, edge, StrokeKind::Inside);
-        let font = FontId::new(14.5, semibold());
-        ui.painter().text(rect.left_top() + vec2(14.0, 11.0), Align2::LEFT_TOP, name, font, TEXT);
-        let room = ((rect.width() - 28.0) / STEP).floor() as usize;
-        let shown = if buttons.len() > room { room - 1 } else { buttons.len() };
-        let middle = rect.bottom() - 23.0;
-        for (index, button) in buttons.iter().take(shown).enumerate() {
-            let centre = pos2(rect.left() + 14.0 + SMALL / 2.0 + index as f32 * STEP, middle);
-            self.shelf.paint(ui, button, centre, SMALL);
-        }
-        if buttons.len() > shown {
-            let at = pos2(rect.left() + 14.0 + SMALL / 2.0 + shown as f32 * STEP, middle);
-            let more = format!("+{}", buttons.len() - shown);
-            ui.painter().text(at, Align2::CENTER_CENTER, more, FontId::proportional(12.5), MUTED);
-        }
-        response.clicked()
-    }
 }
 
 fn deleted(ui: &Ui) -> bool {
     ui.input(|input| input.key_pressed(Key::Delete))
-}
-
-/// A small picture of one of the phone's sliders.
-fn slider(ui: &Ui, rect: Rect, symbol: &str, at: f32) {
-    let middle = rect.center().y;
-    let side = (rect.height() * 0.5).clamp(10.0, 18.0);
-    symbols::paint(ui, symbol, pos2(rect.left() + 9.0 + side / 2.0, middle), side, TEXT);
-    let (from, to) = (rect.left() + 17.0 + side, rect.right() - 13.0);
-    let here = from + (to - from) * at;
-    let painter = ui.painter();
-    painter.line_segment([pos2(from, middle), pos2(to, middle)], Stroke::new(3.0, Color32::from_white_alpha(28)));
-    painter.line_segment([pos2(from, middle), pos2(here, middle)], Stroke::new(3.0, MUTED));
-    painter.circle_filled(pos2(here, middle), (side * 0.4).min(6.0), TEXT);
 }
 
 #[cfg(test)]
@@ -1120,7 +1053,7 @@ mod tests {
             let buttons = names.iter().map(|name| json!({"label": name, "icon": "star", "keys": name})).collect();
             let pages = vec![buttons::page("Main", true, buttons)];
             let deck = Snapshot { pages, rooms: [Room::default(), Room::SIDEWAYS], ..Default::default() };
-            let mut hand = Self { editor: Editor::new(&context, true), context, deck, time: 0.0, window, places: HashMap::new() };
+            let mut hand = Self { editor: Editor::new(&context, true, View::Edit), context, deck, time: 0.0, window, places: HashMap::new() };
             hand.frame(&[]);
             hand.rest();
             hand
@@ -1294,5 +1227,64 @@ mod tests {
         hand.click("Clock card");
         hand.click("Remove Clock");
         assert_eq!(hand.names(), "B A C D");
+    }
+
+    /// Someone who opened the gallery, on a laptop with only a few apps.
+    fn visitor(view: View) -> Hand {
+        let mut hand = Hand::new(&["mine"]);
+        hand.editor.trail = vec![view];
+        let apps = ["Spotify", "Terminal"].map(|name| App { id: name.into(), name: name.into(), used: 0 });
+        (hand.editor.shelf.layouts, hand.editor.shelf.apps) = (controls::layouts(&apps), Some(apps.into()));
+        hand.editor.shelf.answers = channel().1; // or this laptop's own would take their place
+        hand.rest();
+        hand
+    }
+
+    #[test]
+    fn a_ready_made_layout_can_be_used_and_taken_back() {
+        let mut hand = visitor(View::Gallery);
+        hand.click("Office");
+        assert_eq!(hand.names(), "mine", "only looking changes nothing");
+        hand.click("Use this layout");
+        assert_eq!(hand.editor.written(), hand.editor.shelf.layouts.iter().find(|layout| layout.name == "Office").unwrap().pages);
+        hand.click("Undo");
+        assert_eq!(hand.names(), "mine");
+        // Back in the gallery, and from there to the main page.
+        hand.click("Back");
+        assert!(hand.editor.trail == [View::Gallery]);
+        hand.click("Edit");
+        assert!(hand.editor.trail == [View::Gallery, View::Edit] && hand.places.contains_key("mine button"));
+        hand.click("Back");
+        hand.click("Back");
+        assert!(hand.editor.trail.is_empty());
+    }
+
+    #[test]
+    fn the_editor_leads_to_the_ready_made_layouts() {
+        let mut hand = visitor(View::Edit);
+        hand.click("Ready-made layouts");
+        assert!(hand.editor.trail == [View::Gallery]);
+        hand.deck.own_pages = vec![buttons::page("Main", true, vec![json!({"label": "old", "keys": "o"})])];
+        hand.click("Simple");
+        hand.click("Use this layout");
+        hand.click("Back");
+        hand.click("Back to my own");
+        assert_eq!(hand.names(), "old");
+    }
+
+    #[test]
+    fn every_theme_and_layout_can_be_drawn() {
+        for window in [WINDOW, vec2(340.0, 580.0)] {
+            for theme in &themes::THEMES {
+                let mut hand = visitor(View::Themes);
+                (hand.window, hand.deck.theme) = (window, theme.id.into());
+                hand.rest();
+                assert!(hand.places.contains_key("Glass"));
+                for at in 0..hand.editor.shelf.layouts.len() {
+                    hand.editor.trail = vec![View::Layout(at)];
+                    hand.frame(&[]);
+                }
+            }
+        }
     }
 }

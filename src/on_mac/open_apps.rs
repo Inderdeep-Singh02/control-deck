@@ -53,6 +53,15 @@ pub fn is_running(pid: u32, _started: Option<u64>) -> bool {
     there || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
+/// Which of these have started one of `programs` that is still running.
+pub fn still_run(pids: &[u32], programs: &[&str]) -> Vec<u32> {
+    let Ok(mut system) = sysinfo::System::new() else { return Vec::new() };
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let is_one = |process: &&sysinfo::Process| process.name().to_str().is_some_and(|name| programs.contains(&name));
+    let parents = system.processes().values().filter(is_one).filter_map(|process| Some(process.parent()?.as_u32()));
+    parents.filter(|parent| pids.contains(parent)).collect()
+}
+
 /// Brings the app a program runs in to the front, such as its terminal.
 pub fn bring_process(pid: u32) -> bool {
     let Ok(mut system) = sysinfo::System::new() else { return false };

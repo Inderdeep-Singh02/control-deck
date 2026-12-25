@@ -11,10 +11,10 @@ use eframe::egui::{
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
-use crate::editor::{self, Editor};
+use crate::editor::{self, Editor, View};
 use crate::link::{NetworkRow, Snapshot, Wish, write_line};
 use crate::update::{PAGE, Update};
-use crate::{firewall, host, symbols};
+use crate::{firewall, host, symbols, themes};
 
 const BACK: Color32 = Color32::from_rgb(14, 16, 19);
 pub const CARD: Color32 = Color32::from_rgb(23, 26, 31);
@@ -121,7 +121,7 @@ pub fn text_button(ui: &mut Ui, text: &str, colour: Color32, label: String) -> e
 }
 
 /// The one button that matters most.
-fn main_button(ui: &mut Ui, text: &str, enabled: bool) -> bool {
+pub fn main_button(ui: &mut Ui, text: &str, enabled: bool) -> bool {
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.weak_bg_fill = BLUE;
@@ -591,13 +591,28 @@ impl Window {
                     });
                 }
             }
+            let mut view = None;
             row(ui, "grid", MUTED, |ui| drop(ui.label("Layout")), |ui| {
                 if text_button(ui, "Edit", BLUE_HOVER, "Edit the layout".into()).clicked() {
-                    self.editor = Some((Editor::new(ui.ctx(), self.lively), ui.ctx().content_rect().size()));
-                    resize(ui.ctx(), editor::WINDOW);
+                    view = Some(View::Edit);
+                }
+                ui.add_space(8.0);
+                if text_button(ui, "Choose", BLUE_HOVER, "Choose a layout".into()).clicked() {
+                    view = Some(View::Gallery);
                 }
             });
             ui.separator();
+            row(ui, "palette", MUTED, |ui| drop(ui.label("Theme")), |ui| {
+                let name = themes::named(&now.theme).name;
+                if text_button(ui, name, BLUE_HOVER, format!("Theme: {name}")).clicked() {
+                    view = Some(View::Themes);
+                }
+            });
+            ui.separator();
+            if let Some(view) = view {
+                self.editor = Some((Editor::new(ui.ctx(), self.lively, view), ui.ctx().content_rect().size()));
+                resize(ui.ctx(), editor::WINDOW);
+            }
             row(ui, "power", MUTED, |ui| drop(ui.label(host::START_BY_ITSELF)), |ui| {
                 if switch(ui, now.starts_by_itself, host::START_BY_ITSELF) {
                     wish(Wish::StartByItself(!now.starts_by_itself));
@@ -658,8 +673,8 @@ pub fn run(title: &str, icon: &[u8]) {
     let now: Arc<Mutex<Snapshot>> = Arc::new(Mutex::new(first));
     let viewport = egui::ViewportBuilder::default()
         .with_title(title)
-        .with_inner_size([380.0, 560.0])
-        .with_min_inner_size([340.0, 540.0])
+        .with_inner_size([380.0, 600.0])
+        .with_min_inner_size([340.0, 580.0])
         .with_maximize_button(false)
         .with_icon(eframe::icon_data::from_png_bytes(icon).expect("bad embedded icon"));
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };

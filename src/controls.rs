@@ -29,6 +29,8 @@ pub const LAPTOP: &str = "Laptop";
 pub const EDITING: &str = "Editing";
 pub const BROWSER: &str = "Browser";
 pub const SLIDES: &str = "Slides";
+pub const CODING: &str = "VS Code";
+pub const AGENTS: &str = "Claude Code and Codex";
 
 pub const fn control(
     group: &'static str,
@@ -53,6 +55,16 @@ const CALLS: &[&str] =
     &["WhatsApp", "FaceTime", "Discord", "Zoom", "zoom.us", "Microsoft Teams", "Slack", "Telegram", "Signal", "Skype", "Webex", "Google Meet"];
 const BROWSERS: &[&str] =
     &["Google Chrome", "Safari", "Microsoft Edge", "Firefox", "Brave", "Opera", "Vivaldi", "Arc", "DuckDuckGo"];
+const ASSISTANTS: &[&str] = &["Claude", "Codex", "ChatGPT", "Claude Code"];
+const EDITORS: &[&str] = &[
+    "Visual Studio Code", "Cursor", "Windsurf", "Zed", "IntelliJ IDEA", "PyCharm", "WebStorm", "Android Studio", "Xcode",
+    "Visual Studio 2026", "Visual Studio 2022", "Sublime Text", "Notepad++",
+];
+const TERMINALS: &[&str] = &["Terminal", "Windows Terminal", "iTerm", "Warp", "Ghostty", "Git Bash", "Windows PowerShell"];
+const TOOLS: &[&str] = &[
+    "GitHub Desktop", "Docker Desktop", "TablePlus", "Postman", "DBeaver", "Insomnia", "Figma", "Notion", "Obsidian",
+    "File Explorer", "Finder",
+];
 const PRESENTERS: &[&str] = &["PowerPoint", "Keynote", "Canva", "Google Slides", "OBS Studio"];
 
 impl Control {
@@ -149,7 +161,12 @@ pub fn typed(text: &str, is_shortcut: impl Fn(&str) -> bool) -> Option<Value> {
 
 pub struct Layout {
     pub name: &'static str,
-    pub buttons: Vec<Value>,
+    /// Who it is for, or what it is good at.
+    pub about: &'static str,
+    /// Made for people who write code.
+    pub coders: bool,
+    /// As they go in deck.json.
+    pub pages: Vec<Value>,
 }
 
 /// Most used first. Apps nobody opened are left out.
@@ -174,54 +191,139 @@ fn named<'a>(apps: &'a [App], names: &[&str]) -> Vec<&'a App> {
     found
 }
 
-/// Made for this laptop: only apps it has, most used first.
+/// Something to tell a coding assistant. It is only typed, so Yes still has to be pressed.
+fn prompt(label: &str, icon: &str, text: &str) -> Value {
+    json!({"label": label, "icon": icon, "text": text, "size": "2x1"})
+}
+
+/// Made for this laptop: only apps it has, most used first. A new deck gets the first one.
 pub fn layouts(apps: &[App]) -> Vec<Layout> {
     let used = most_used(apps);
     // On a new laptop there is little to count yet.
     let mut favourites = used.clone();
     favourites.extend(named(apps, WELL_KNOWN).into_iter().filter(|app| !used.contains(app)));
+
+    let first = |many: usize| favourites.iter().take(many).map(|app| app_button(app)).collect::<Vec<_>>();
+    let these = |names: &[&str], many: usize| named(apps, names).into_iter().take(many).map(app_button).collect::<Vec<_>>();
+    let keys = |names: &str| -> Vec<Value> {
+        let find = |id: &str| CONTROLS.iter().find(|control| control.id == id).map(Control::button);
+        names.split_whitespace().filter_map(find).collect()
+    };
     // Macs keep what is playing to themselves, so there the card has no song to show.
-    let player = |size: &str, otherwise: &str| match cfg!(windows) {
-        true => (vec![card("music", size)], String::new()),
-        false => (vec![], format!("{otherwise} ")),
+    let player = |size: &str, otherwise: &str| if cfg!(windows) { vec![card("music", size)] } else { keys(otherwise) };
+    let page = |name: &str, sliders: bool, parts: Vec<Vec<Value>>| crate::buttons::page(name, sliders, parts.concat());
+
+    let main = |name: &str| {
+        let music = player("4x1", "previous play next screenshot");
+        page(name, true, vec![music, keys("sound mic switch lock"), first(12)])
     };
-    let make = |name, (first, before): (Vec<Value>, String), controls: &str, apps: Vec<&App>, more: Vec<Value>| {
-        let control = |id| CONTROLS.iter().find(|control| control.id == id).map(Control::button);
-        let mut buttons = first;
-        buttons.extend((before + controls).split_whitespace().filter_map(control));
-        buttons.extend(apps.into_iter().map(app_button));
-        buttons.extend(more);
-        Layout { name, buttons }
+    let code = || {
+        let mut tools = [these(ASSISTANTS, 2), these(EDITORS, 2), these(TERMINALS, 1), these(BROWSERS, 1), these(TOOLS, 6)].concat();
+        tools.truncate(8);
+        page("Code", false, vec![vec![card("sessions", "4x2")], tools, keys("copy paste snip switch")])
     };
-    let plain = || (vec![], String::new());
-    let first = |many: usize| favourites.iter().take(many).copied().collect::<Vec<_>>();
+    let shortcuts = || {
+        let names = "palette open-file find-all terminal comment format rename definition run breakpoint step save";
+        page("Shortcuts", false, vec![keys(names)])
+    };
+    let machine = || {
+        let dials = ["processor", "memory", "graphics", "network"].map(|dial| card(dial, "2x2")).to_vec();
+        page("Laptop", false, vec![dials, vec![card("clock", "2x1"), card("disk", "2x1")], keys("tasks windows desktop lock")])
+    };
+    let layout = |name, about, coders, pages| Layout { name, about, coders, pages };
     vec![
-        make("Everyday", player("4x1", "previous play next screenshot"), "sound mic switch lock", first(12), vec![]),
-        make("Most used apps", plain(), "", first(16), vec![]),
-        make(
-            "Music",
-            player("4x4", "previous play next"),
-            "sound volume-down volume-up",
-            named(apps, MUSIC),
-            vec![website("YouTube", "https://www.youtube.com")],
+        layout("Everyday", "What's playing, quick controls and your most used apps.", false, vec![main(crate::buttons::FIRST_PAGE)]),
+        layout(
+            "Simple",
+            "Eight big buttons: music, sound, lock and four apps.",
+            false,
+            vec![page("Main", true, vec![keys("play next sound lock"), first(4)])],
         ),
-        make("Calls", plain(), "call mic sound volume-down volume-up screenshot switch lock", named(apps, CALLS), vec![]),
-        make("Work", plain(), "copy paste undo snip snap-left snap-right windows desktop switch lock", first(6), vec![]),
-        make(
-            "Browser",
-            plain(),
-            "back forward refresh full-screen new-tab close-tab reopen-tab next-tab",
-            named(apps, BROWSERS),
-            vec![],
+        layout(
+            "Music and films",
+            "A big player for the sofa, with volume and full screen.",
+            false,
+            vec![page(
+                "Player",
+                true,
+                vec![
+                    player("4x4", "previous play next"),
+                    keys("sound full-video"),
+                    these(MUSIC, 3),
+                    vec![website("YouTube", "https://www.youtube.com"), website("Netflix", "https://www.netflix.com")],
+                ],
+            )],
         ),
-        make(
-            "Slides",
-            plain(),
-            "slide-back next-slide start-slides end-slides black-screen sound",
-            named(apps, PRESENTERS),
-            vec![],
+        layout(
+            "Calls and slides",
+            "Mute with one tap. Swipe for your slides.",
+            false,
+            vec![
+                page("Calls", true, vec![keys("call mic sound screenshot switch lock"), these(CALLS, 6)]),
+                page("Slides", false, vec![
+                    vec![sized("next-slide", "2x2"), sized("slide-back", "2x2")],
+                    keys("start-slides end-slides black-screen sound"),
+                    these(PRESENTERS, 4),
+                ]),
+            ],
+        ),
+        layout(
+            "Office",
+            "Copy, paste and windows side by side, next to your apps.",
+            false,
+            vec![
+                page("Work", true, vec![keys("copy paste undo snip snap-left snap-right windows desktop switch lock"), first(6)]),
+                page("Browser", false, vec![
+                    keys("back forward refresh full-screen new-tab close-tab reopen-tab next-tab"),
+                    these(BROWSERS, 4),
+                ]),
+            ],
+        ),
+        layout(
+            "Coding",
+            "Sessions that wait for you, your tools and shortcuts.",
+            true,
+            vec![code(), shortcuts()],
+        ),
+        layout(
+            "AI assistants",
+            "Say yes, stop, or send a ready-made prompt.",
+            true,
+            vec![
+                page("Assistants", false, vec![
+                    vec![card("sessions", "4x3")],
+                    keys("yes stop earlier mode dictate paste snip switch"),
+                    these(ASSISTANTS, 2),
+                    these(TERMINALS, 2),
+                ]),
+                page("Prompts", false, vec![
+                    vec![
+                        prompt("Continue", "forward", "Continue."),
+                        prompt("Plan first", "list", "Make a plan first and wait for my OK."),
+                        prompt("Run the tests", "check", "Run the tests and fix what fails."),
+                        prompt("Look for bugs", "bug", "Review your changes and look for bugs."),
+                        prompt("Explain", "comment", "Explain in simple words what you changed and why."),
+                        prompt("Commit", "save", "Commit this with a clear message."),
+                    ],
+                    vec![sized("yes", "2x1"), sized("stop", "2x1")],
+                ]),
+            ],
+        ),
+        layout("Laptop at a glance", "Processor, memory, graphics and network, live.", true, vec![machine()]),
+        layout(
+            "Full desk",
+            "Four pages: home, code, shortcuts and live numbers.",
+            true,
+            vec![main("Home"), code(), shortcuts(), machine()],
         ),
     ]
+}
+
+/// A control that is larger than usual.
+fn sized(id: &str, size: &str) -> Value {
+    let mut button = CONTROLS.iter().find(|control| control.id == id).map(Control::button).unwrap_or_default();
+    button["size"] = json!(size);
+    button
 }
 
 #[cfg(test)]
@@ -249,21 +351,34 @@ mod tests {
 
     #[test]
     fn layouts_use_what_the_laptop_has() {
-        let apps = [app("Notepad", 0), app("Zoom Workplace", 0), app("Google Chrome", 40), app("Spotify", 300), app("Zoomer", 9)];
+        let apps = [
+            app("Notepad", 0), app("Zoom Workplace", 0), app("Google Chrome", 40), app("Spotify", 300), app("Zoomer", 9),
+            app("Terminal", 0), app("Claude", 3), app("Visual Studio Code", 5),
+        ];
         let layouts = layouts(&apps);
-        let labels = |name: &str| -> Vec<String> {
+        let labels = |name: &str, page: usize| -> Vec<String> {
             let layout = layouts.iter().find(|layout| layout.name == name).unwrap();
-            buttons::parse_list(&layout.buttons).unwrap();
-            layout.buttons.iter().map(|button| button["label"].as_str().unwrap().to_string()).collect()
+            let buttons = layout.pages[page]["buttons"].as_array().unwrap();
+            buttons.iter().map(|button| button["label"].as_str().unwrap().to_string()).collect()
         };
-        assert_eq!(labels("Most used apps"), ["Spotify", "Chrome", "Zoomer", "Notepad"]);
+        for layout in &layouts {
+            assert!(layout.about.len() < 60 && layout.about.ends_with('.'), "{}", layout.about);
+            for page in &layout.pages {
+                let buttons = page["buttons"].as_array().unwrap();
+                buttons::parse_list(buttons).unwrap();
+                assert!(page["name"].as_str().unwrap().len() <= 16 && (6..=24).contains(&buttons.len()), "{page}");
+            }
+        }
+        assert_eq!((layouts[0].name, layouts[0].coders), ("Everyday", false));
         let before = if cfg!(windows) { 5 } else { 8 };
-        assert_eq!(labels("Everyday")[before..], ["Spotify", "Chrome", "Zoomer", "Notepad"]);
-        assert_eq!(labels("Calls").last().unwrap(), "Zoom Workplace");
-        assert_eq!(labels("Music")[before - 1 - if cfg!(windows) { 0 } else { 1 }..], ["Spotify", "YouTube"]);
+        assert_eq!(labels("Everyday", 0)[before..], ["Spotify", "Chrome", "Zoomer", "VS Code", "Claude", "Notepad"]);
+        assert_eq!(labels("Simple", 0), ["Play", "Next", "Sound", "Lock", "Spotify", "Chrome", "Zoomer", "VS Code"]);
+        assert_eq!(labels("Calls and slides", 0).last().unwrap(), "Zoom Workplace");
+        assert_eq!(labels("Coding", 0)[1..5], ["Claude", "VS Code", "Terminal", "Chrome"]);
         // Every name in a layout is a control that exists.
-        let work = if cfg!(windows) { 10 } else { 8 }; // Macs have no shortcut for snapping
-        assert_eq!((labels("Work").len(), labels("Browser").len(), labels("Slides").len()), (work + 4, 8 + 1, 6));
+        assert_eq!((labels("Coding", 1).len(), labels("Office", 1).len(), labels("Calls and slides", 1).len()), (12, 8 + 1, 6));
+        assert_eq!(labels("Laptop at a glance", 0).len(), 4 + 2 + 4);
+        assert!(layouts.iter().filter(|layout| layout.coders).count() >= 3);
     }
 
     #[test]

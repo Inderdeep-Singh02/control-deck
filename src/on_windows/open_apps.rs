@@ -251,21 +251,33 @@ pub fn is_running(pid: u32, started: Option<u64>) -> bool {
     }
 }
 
-/// This process, the one that started it, and so on. Stops at Explorer, which starts everything.
-fn family(pid: u32) -> Vec<u32> {
-    let mut parents = HashMap::new();
+/// Every process: its number, that of the one that started it, and its file's name in small letters.
+fn processes() -> Vec<(u32, u32, String)> {
+    let mut found = Vec::new();
     unsafe {
-        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![pid] };
+        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
         let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(list, &mut entry).is_ok();
         while more {
-            if !pc::from_wide(&entry.szExeFile).eq_ignore_ascii_case("explorer.exe") {
-                parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
-            }
+            found.push((entry.th32ProcessID, entry.th32ParentProcessID, pc::from_wide(&entry.szExeFile).to_lowercase()));
             more = Process32NextW(list, &mut entry).is_ok();
         }
         let _ = CloseHandle(list);
     }
+    found
+}
+
+/// Which of these have started one of `programs` that is still running.
+pub fn still_run(pids: &[u32], programs: &[&str]) -> Vec<u32> {
+    let is_one = |name: &str| programs.contains(&name.trim_end_matches(".exe"));
+    let theirs = processes().into_iter().filter(|(_, parent, name)| pids.contains(parent) && is_one(name));
+    theirs.map(|(_, parent, _)| parent).collect()
+}
+
+/// This process, the one that started it, and so on. Stops at Explorer, which starts everything.
+fn family(pid: u32) -> Vec<u32> {
+    let known = processes().into_iter().filter(|(.., name)| name != "explorer.exe");
+    let parents: HashMap<_, _> = known.map(|(pid, parent, _)| (pid, parent)).collect();
     let mut family = Vec::new();
     let mut next = Some(&pid).filter(|pid| parents.contains_key(pid)).copied();
     while let Some(pid) = next.filter(|pid| !family.contains(pid)) {

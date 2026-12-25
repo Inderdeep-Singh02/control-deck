@@ -15,6 +15,7 @@ mod news;
 mod server;
 mod sessions;
 mod symbols;
+mod themes;
 mod update;
 mod wallpaper;
 mod window;

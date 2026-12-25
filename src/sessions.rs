@@ -6,7 +6,8 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -16,12 +17,18 @@ use crate::open_apps;
 const CODEX_REMEMBERS: Duration = Duration::from_secs(3 * 60 * 60);
 /// Codex writes all the time while it works. After this much silence it was stopped.
 const CODEX_SILENCE: Duration = Duration::from_secs(10 * 60);
+/// What Claude Code runs its commands with. One that is still there after its turn is work in the background.
+const SHELLS: [&str; 4] = ["bash", "zsh", "pwsh", "powershell"];
+/// How long to go by that. Listing everything that runs is the most work here by far.
+const LOOK_AGAIN: Duration = Duration::from_secs(6);
 /// Enough for the last few entries of its log.
 const TAIL: u64 = 256 << 10;
 
 pub struct Places {
     pub claude: PathBuf,
     pub codex: PathBuf,
+    /// When was looked for running commands, of which sessions, and which had one.
+    looked: Mutex<Option<(Instant, Vec<u32>, Vec<u32>)>>,
 }
 
 impl Places {
@@ -31,6 +38,7 @@ impl Places {
         Self {
             claude: or("CLAUDE_CONFIG_DIR", ".claude").join("sessions"),
             codex: or("CODEX_HOME", ".codex").join("sessions"),
+            looked: Mutex::default(),
         }
     }
 
@@ -41,14 +49,34 @@ impl Places {
         }
         let mut found = self.claude();
         found.extend(self.codex());
+        let done = found.iter().filter(|session| session["status"] == "done");
+        let done: Vec<u32> = done.filter_map(|session| session["id"].as_str()?.parse().ok()).collect();
+        look_closer(&mut found, &self.busy(done));
         let rank = |session: &Value| match session["status"].as_str() {
             Some("waiting") => 0,
             Some("working") => 1,
-            _ => 2,
+            Some("background") => 2,
+            _ => 3,
         };
         // Within each, the latest change first.
         found.sort_by_key(|session| (rank(session), -session["since"].as_i64().unwrap_or(0)));
         Some(found)
+    }
+
+    /// Those that still run something. Looks right away when another session ends its turn.
+    fn busy(&self, done: Vec<u32>) -> Vec<u32> {
+        if done.is_empty() {
+            return done;
+        }
+        let mut looked = self.looked.lock().unwrap();
+        match &*looked {
+            Some((at, before, busy)) if *before == done && at.elapsed() < LOOK_AGAIN => busy.clone(),
+            _ => {
+                let busy = open_apps::still_run(&done, &SHELLS);
+                *looked = Some((Instant::now(), done, busy.clone()));
+                busy
+            }
+        }
     }
 
     fn claude(&self) -> Vec<Value> {
@@ -85,6 +113,32 @@ impl Places {
     }
 }
 
+/// A session that ended its turn may not be done: it can have left something running, or wait for
+/// another one in the same project. `busy` has the numbers of those that run something.
+fn look_closer(sessions: &mut [Value], busy: &[u32]) {
+    let done = |session: &Value| session["status"] == "done";
+    for session in sessions.iter_mut().filter(|session| done(session)) {
+        if session["id"].as_str().and_then(|id| id.parse().ok()).is_some_and(|pid| busy.contains(&pid)) {
+            session["status"] = json!("background");
+        }
+    }
+    let at_work = sessions.iter().filter(|session| !done(session) && session["status"] != "waiting");
+    let places: Vec<Value> = at_work.map(|session| session["place"].clone()).collect();
+    for session in sessions {
+        let place = session.as_object_mut().and_then(|parts| parts.shift_remove("place"));
+        if done(session) && place.is_some_and(|place| place != "" && places.contains(&place)) {
+            session["others"] = json!(true);
+        }
+    }
+}
+
+/// The project a session is in, the same however it was written down.
+fn place(session: &Value) -> String {
+    let path = session["cwd"].as_str().unwrap_or_default().replace('\\', "/");
+    let path = path.trim_end_matches('/');
+    if cfg!(windows) { path.to_lowercase() } else { path.into() }
+}
+
 fn folder(session: &Value) -> String {
     let path = session["cwd"].as_str().unwrap_or_default();
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string()
@@ -112,7 +166,7 @@ fn claude_session(note: &Value) -> Option<Value> {
     Some(json!({
         "id": pid.to_string(), "tool": "Claude Code", "name": name, "folder": folder, "status": status,
         "why": note["waitingFor"].as_str().filter(|_| status == "waiting").map(reason), "since": since,
-        "window": true,
+        "window": true, "place": place(note),
     }))
 }
 
@@ -154,7 +208,7 @@ fn codex_session(path: &Path, quiet: Duration) -> Option<Value> {
         "id": about["id"].as_str()?, "tool": "Codex", "name": folder, "folder": folder,
         // While it works its log changes all the time, which would be news every second.
         "status": if working { "working" } else { "done" }, "why": null,
-        "since": if working { 0 } else { changed.as_millis() as i64 },
+        "since": if working { 0 } else { changed.as_millis() as i64 }, "place": place(&about),
     }))
 }
 
@@ -165,7 +219,7 @@ mod tests {
     fn places(name: &str) -> Places {
         let home = std::env::temp_dir().join(format!("sidelap_sessions_{}_{name}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
-        Places { claude: home.join("claude"), codex: home.join("codex") }
+        Places { claude: home.join("claude"), codex: home.join("codex"), looked: Mutex::default() }
     }
 
     fn done(places: Places) {
@@ -221,6 +275,35 @@ mod tests {
         assert_eq!(states, [("b", "working"), ("a", "done")]);
         assert_eq!(found[0]["name"], "site");
         done(places);
+    }
+
+    #[test]
+    fn a_turn_that_ended_is_not_always_done() {
+        let one = |id: &str, status: &str, place: &str| json!({"id": id, "status": status, "place": place});
+        let mut all = [
+            one("1", "done", "c:/glass"), one("2", "working", "c:/glass"), one("3", "done", "c:/shop"),
+            one("4", "done", "c:/site"), one("5", "waiting", "c:/shop"), one("6", "done", "c:/site"),
+        ];
+        look_closer(&mut all, &[4]);
+        let states = all.each_ref().map(|session| (session["status"].as_str().unwrap(), session["others"] == true));
+        let expected = [("done", true), ("working", false), ("done", false), ("background", false), ("waiting", false), ("done", true)];
+        assert_eq!(states, expected);
+        assert!(all.iter().all(|session| session.get("place").is_none()), "phones don't need to know where it is");
+    }
+
+    #[test]
+    fn programs_a_session_left_running_are_found() {
+        // Another shell than the real ones, or the other tests would seem to be at work.
+        let (program, name) = if cfg!(windows) { ("cmd", "cmd") } else { ("/bin/sh", "sh") };
+        let me = std::process::id();
+        let mut shell = std::process::Command::new(program);
+        let mut shell = shell.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(open_apps::still_run(&[me], &[name]).contains(&me));
+        assert!(open_apps::still_run(&[me], &["no such program"]).is_empty());
+        drop(shell.stdin.take());
+        shell.wait().unwrap();
+        assert!(!open_apps::still_run(&[me], &[name]).contains(&me));
     }
 
     #[test]

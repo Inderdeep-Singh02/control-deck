@@ -37,6 +37,7 @@ use crate::link::{NetworkRow, Room, Snapshot};
 use crate::fault::{Done, Fault, say};
 use crate::networks::{Approved, Network};
 use crate::sessions::Places;
+use crate::themes::THEMES;
 use crate::worker::Worker;
 use crate::{controls, firewall, here, host, media, open_apps, pc, sound, stats, wallpaper};
 
@@ -49,6 +50,7 @@ const HOME_ICON: &[u8] = include_bytes!("../web/icon.png");
 /// Nothing that looks like something else.
 const KEY_LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 const MAX_TYPED: usize = 5000;
+/// The person's own pages, from before they picked a ready-made layout.
 const EARLIER: &str = "earlier-buttons.json";
 /// Covers of the last few songs, for a phone that is slow to ask.
 const COVERS: usize = 8;
@@ -87,7 +89,7 @@ struct Now {
     deck: buttons::Deck,
     deck_problem: Option<String>,
     deck_time: Option<Option<SystemTime>>,
-    earlier_buttons: Vec<Value>,
+    own_pages: Vec<Value>,
     rooms: [Room; 2],
     /// The newest last.
     covers: Vec<(String, &'static str, Bytes)>,
@@ -146,7 +148,10 @@ fn load_key(data: &Path) -> std::io::Result<String> {
 /// The buttons from before the last ready-made layout.
 fn read_earlier(data: &Path) -> Vec<Value> {
     let text = std::fs::read_to_string(data.join(EARLIER)).unwrap_or_default();
-    serde_json::from_str(&text).unwrap_or_default()
+    let kept: Vec<Value> = serde_json::from_str(&text).unwrap_or_default();
+    // Before there were pages it had only buttons.
+    let is_page = |one: &Value| one["buttons"].is_array();
+    if kept.is_empty() || kept.iter().all(is_page) { kept } else { vec![buttons::page(buttons::FIRST_PAGE, true, kept)] }
 }
 
 fn changed_at(path: &Path) -> Option<SystemTime> {
@@ -174,7 +179,7 @@ impl Deck {
                 deck: buttons::Deck::default(),
                 deck_problem: None,
                 deck_time: None,
-                earlier_buttons: read_earlier(&data),
+                own_pages: read_earlier(&data),
                 rooms: [Room::default(), Room::SIDEWAYS],
                 covers: Vec::new(),
                 icons: HashMap::new(),
@@ -240,7 +245,7 @@ impl Deck {
     async fn make_buttons(&self) {
         let apps = self.laptop.run(|| Ok(pc::installed_apps())).await.unwrap_or_default();
         if let Some(first) = controls::layouts(&apps).into_iter().next() {
-            self.change_pages(&[buttons::page(buttons::FIRST_PAGE, true, first.buttons)], None);
+            self.change_pages(&first.pages, None);
         }
     }
 
@@ -248,11 +253,20 @@ impl Deck {
     pub fn change_pages(&self, pages: &[Value], earlier: Option<Vec<Value>>) {
         if let Some(earlier) = earlier {
             let _ = std::fs::write(self.home.join("data").join(EARLIER), json!(earlier).to_string());
-            self.now().earlier_buttons = earlier;
+            self.now().own_pages = earlier;
         }
         if let Err(problem) = buttons::save(&self.deck_file(), pages) {
             log(&problem);
             self.now().deck_problem = Some(problem);
+        }
+        if self.reload_buttons() {
+            self.broadcast(&self.deck_message(), false);
+        }
+    }
+
+    pub fn change_theme(&self, theme: &str) {
+        if let Err(problem) = buttons::save_theme(&self.deck_file(), theme) {
+            log(&problem);
         }
         if self.reload_buttons() {
             self.broadcast(&self.deck_message(), false);
@@ -268,7 +282,7 @@ impl Deck {
         });
         json!({
             "t": "deck", "page": self.page_version, "version": now.deck.version, "problem": now.deck_problem,
-            "name": self.name, "callOutput": now.deck.call_output, "pages": pages.collect::<Vec<_>>(),
+            "name": self.name, "callOutput": now.deck.call_output, "pages": pages.collect::<Vec<_>>(), "theme": now.deck.theme,
         })
     }
 
@@ -517,7 +531,8 @@ impl Deck {
             called: 0,
             pages: now.deck.written.clone(),
             rooms: now.rooms,
-            earlier_buttons: now.earlier_buttons.clone(),
+            own_pages: now.own_pages.clone(),
+            theme: now.deck.theme.into(),
         }
     }
 
@@ -943,7 +958,10 @@ async fn front_page(State(deck): Shared) -> Response {
 
 async fn deck_page(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {
     deck.from_phone(&key)?;
-    Ok((PAGE_HEADERS, axum::response::Html(PAGE.as_str())).into_response())
+    // With its theme from the start, so it never shows another one first.
+    let theme = |id: &str| format!("data-theme=\"{id}\"");
+    let page = PAGE.replacen(&theme(THEMES[0].id), &theme(deck.now().deck.theme), 1);
+    Ok((PAGE_HEADERS, axum::response::Html(page)).into_response())
 }
 
 async fn home_icon(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {

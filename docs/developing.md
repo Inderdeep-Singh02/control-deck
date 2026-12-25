@@ -11,6 +11,8 @@ cargo build --release
 | `src/server.rs` | The web server, phone messages and network rules |
 | `src/window.rs`, `src/link.rs` | The window, which is its own process so it only uses memory while open |
 | `src/editor.rs`, `src/controls.rs` | The layout editor; the controls, cards and layouts to choose from |
+| `src/editor/gallery.rs`, `src/editor/drawing.rs` | Choosing a layout or theme; the phone's page as a picture |
+| `src/themes.rs` | The themes as the window draws them. The page has the same ones in its CSS, under `data-theme` |
 | `src/grid.rs` | How a page's buttons share the screen. `web/index.html` has the same rules, so change both |
 | `src/buttons.rs` | Reads and writes `deck.json` |
 | `src/sessions.rs` | The coding sessions on the laptop, from the notes Claude Code and Codex keep |

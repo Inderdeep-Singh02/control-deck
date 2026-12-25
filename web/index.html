@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="glass">
 <head>
 <meta charset="utf-8">
 <title>Sidelap</title>
@@ -8,39 +8,48 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Deck">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#0f1012">
+<meta name="theme-color" content="#0b0e13">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
 <style>
   @property --tab { syntax: '<number>'; inherits: true; initial-value: 0; }
   :root {
     color-scheme: dark;
-    --ink: #fff; --soft: #ffffffd1; --off: #c93c35; --call: #1f7d42;
+    /* What a theme can change. This is Glass, the one that shows the laptop's wallpaper. */
+    --font: -apple-system, "Segoe UI", system-ui, sans-serif;
+    --page: #0b0e13; --wall: url(wallpaper.jpg) center / cover, linear-gradient(160deg, #22394f, #0b0e13 60%);
+    --tint: 255 255 255; --ink: #fff; --soft: #ffffffd1; --head: var(--soft);
+    --off: #c93c35; --off-ink: #ffb4ae; --call: #1f7d42; --warn: #ffb03a; --warn-ink: #ffd391; --busy: #5ab4ff;
+    --on: #ffffffe6; --on-ink: #14181e;  /* what is switched on */
+    --fill: #fff; --knob: #8b9bab5c;     /* sliders */
+    --pick: linear-gradient(155deg, #ffffff52, #ffffff30 45%, #ffffff40); --pick-ink: #fff;  /* the open tab */
+    --toast: #fff; --toast-ink: #17181b; --shade: 0 6px 18px #0000002e; --haze: .42;
+    --top: max(10px, env(safe-area-inset-top));
     --gap: 10px; --round: 20px;
-    --clear: linear-gradient(155deg, #ffffff2b, #ffffff12 45%, #ffffff1c);
-    --bright: linear-gradient(155deg, #ffffff52, #ffffff30 45%, #ffffff40);
+    --clear: linear-gradient(155deg, rgb(var(--tint) / 17%), rgb(var(--tint) / 7%) 45%, rgb(var(--tint) / 11%));
+    --bright: linear-gradient(155deg, rgb(var(--tint) / 32%), rgb(var(--tint) / 19%) 45%, rgb(var(--tint) / 25%));
     --frost: blur(14px) saturate(1.5);
-    --rim: conic-gradient(from 315deg, #ffffffb8, #ffffff24 12%, #ffffff12 40%, #ffffff85 50%, #ffffff24 62%, #ffffff12 88%, #ffffffb8);
+    --rim: conic-gradient(from 315deg, rgb(var(--tint) / 72%), rgb(var(--tint) / 14%) 12%, rgb(var(--tint) / 7%) 40%, rgb(var(--tint) / 52%) 50%, rgb(var(--tint) / 14%) 62%, rgb(var(--tint) / 7%) 88%, rgb(var(--tint) / 72%));
     /* The faint colour a soap film shows at its edge. Only on the parts that act as lenses. */
     --film: conic-gradient(from 315deg, #fff, #ffd9c4b0 7%, #ffffff30 16%, #bfe3ff50 38%, #fff 50%, #e2ccffb0 57%, #ffffff30 66%, #c9ffe850 88%, #fff);
   }
   * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #0b0e13; }
+  html, body { height: var(--screen, 100%); overflow: hidden; overscroll-behavior: none; background: var(--page); }
   body {
-    position: fixed; inset: 0 0 auto; height: var(--height, 100dvh);
+    position: fixed; inset: 0 0 auto; height: var(--height, var(--screen, 100dvh));
     display: grid; grid-template: "head" auto "problem" auto "main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr);
-    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    padding: var(--top) max(14px, env(safe-area-inset-right))
              max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-    color: var(--ink); font: 400 15px/1.35 -apple-system, "Segoe UI", system-ui, sans-serif;
+    color: var(--ink); font: 400 15px/1.35 var(--font);
     user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   }
-  #wall { position: fixed; inset: 0; z-index: -1; background: url(wallpaper.jpg) center / cover, linear-gradient(160deg, #22394f, #0b0e13 60%); }
+  #wall { position: fixed; inset: 0 0 auto; height: var(--screen, 100%); z-index: -1; background: var(--wall); }
   button { font: inherit; color: inherit; border: 0; background: none; touch-action: manipulation; }
-  :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   [hidden] { display: none !important; }
 
-  .glass { position: relative; border-radius: var(--round); background: var(--clear); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: 0 6px 18px #0000002e; }
+  .glass { position: relative; border-radius: var(--round); background: var(--clear); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--shade); }
   .glass::after, .lens::after {
     content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; background: var(--rim);
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
@@ -48,7 +57,7 @@
   }
   .lens::after { background: var(--film); padding: 1.25px; }
 
-  header { grid-area: head; display: flex; justify-content: space-between; gap: 12px; padding: 2px 6px 12px; color: var(--soft); font-size: 13px; }
+  header { grid-area: head; display: flex; justify-content: space-between; gap: 12px; padding: 2px 6px 12px; color: var(--head); font-size: 13px; }
   #name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #battery { font-variant-numeric: tabular-nums; white-space: nowrap; }
   #problem { grid-area: problem; padding: 11px 14px; margin-bottom: 12px; border-radius: 14px; background: #7a2a26; color: #fff; font-size: 14px; }
@@ -80,18 +89,18 @@
   .level output { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
   .level.named { height: 62px; }
   .level .name { display: block; margin-bottom: -7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--soft); }
-  .slider { position: relative; height: 40px; touch-action: pan-y; --fill: #fff; }
-  .slider .track { position: absolute; inset: 17px 0; border-radius: 3px; background: #ffffff3d; }
+  .slider { position: relative; height: 40px; touch-action: pan-y; }
+  .slider .track { position: absolute; inset: 17px 0; border-radius: 3px; background: rgb(var(--tint) / 24%); }
   .slider .track i { position: absolute; inset: 0 auto 0 0; width: calc(var(--at, 0) * 100%); border-radius: 3px 0 0 3px; background: var(--fill); }
-  .slider .lens { position: absolute; top: 6px; left: calc(var(--at, 0) * (100% - 44px)); width: 44px; height: 28px; border-radius: 14px; overflow: hidden; background: #8b9bab5c; -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); box-shadow: 0 3px 10px #0005, inset 0 0 7px #ffffff4d; transition: transform .3s cubic-bezier(.3, 1.5, .5, 1); }
+  .slider .lens { position: absolute; top: 6px; left: calc(var(--at, 0) * (100% - 44px)); width: 44px; height: 28px; border-radius: 14px; overflow: hidden; background: var(--knob); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); box-shadow: 0 3px 10px #0005, inset 0 0 7px rgb(var(--tint) / 30%); transition: transform .3s cubic-bezier(.3, 1.5, .5, 1); }
   /* Seen through the thumb the track looks thicker, and its colour gathers at the near edge. */
-  .slider .lens::before { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, var(--fill) calc(var(--at, 0) * 100%), #ffffff30 0) center / 100% 11px no-repeat, radial-gradient(ellipse 9px 17px at 0 50%, var(--fill), transparent) 0 0 / calc(var(--at, 0) * 200%) 100% no-repeat; opacity: .9; }
+  .slider .lens::before { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, var(--fill) calc(var(--at, 0) * 100%), rgb(var(--tint) / 19%) 0) center / 100% 11px no-repeat, radial-gradient(ellipse 9px 17px at 0 50%, var(--fill), transparent) 0 0 / calc(var(--at, 0) * 200%) 100% no-repeat; opacity: .9; }
   .slider.held .lens { transform: scale(1.28); }
-  .muted .slider { --fill: #ffffff70; }
+  .muted .slider { --fill: rgb(var(--tint) / 44%); }
   .muted .mark { background: var(--off); }
   .muted .mark:has(img) { background: none; }
   .muted .mark img { opacity: .4; }
-  .muted output { color: #ffb4ae; }
+  .muted output { color: var(--off-ink); }
 
   /* ---- the Deck's pages, side by side */
   #pages { flex: 1; min-height: 0; margin: 0 -14px -6px; display: flex; overflow: auto hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -99,8 +108,8 @@
   .page { flex: 0 0 100%; min-width: 0; padding: 0 14px 6px; scroll-snap-align: start; scroll-snap-stop: always; display: flex; flex-direction: column; gap: 12px; }
   #dots { flex: none; display: flex; justify-content: center; margin: -6px 0; }
   #dots button { padding: 6px 5px; }
-  #dots button::before { content: ''; display: block; width: 7px; height: 7px; border-radius: 4px; background: #ffffff66; transition: width .3s, background-color .3s; }
-  #dots button[aria-selected=true]::before { width: 18px; background: #fff; }
+  #dots button::before { content: ''; display: block; width: 7px; height: 7px; border-radius: 4px; background: rgb(var(--tint) / 40%); transition: width .3s, background-color .3s; }
+  #dots button[aria-selected=true]::before { width: 18px; background: var(--ink); }
 
   /* ---- keys */
   /* fitKeys picks --cols and --key (a key's shorter side) from the space there is. */
@@ -119,12 +128,12 @@
   .keys .key span { font-size: clamp(11.5px, var(--key) * .145, 16px); line-height: 1.3; }
   .key.off { background: var(--off); }
   .key.live { background: var(--call); }
-  .key.on { background: #ffffffe6; color: #14181e; }
+  .key.on { background: var(--on); color: var(--on-ink); }
   .key.off span, .key.live span { color: #fff; }
   .key.on span { color: inherit; }
   .key.done { animation: done .45s; }
-  .key.open::before { content: ''; position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; border-radius: 3px; background: #fff; }
-  @keyframes done { 0% { box-shadow: 0 0 0 2px #fff; } 100% { box-shadow: 0 0 0 2px transparent; } }
+  .key.open::before { content: ''; position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; border-radius: 3px; background: var(--ink); }
+  @keyframes done { 0% { box-shadow: 0 0 0 2px var(--ink); } 100% { box-shadow: 0 0 0 2px transparent; } }
 
   /* ---- cards: things on the Deck to look at. They arrange themselves by the room they get. */
   .card { min-width: 0; min-height: 0; container-type: size; }
@@ -146,11 +155,11 @@
   @container (max-height: 82px) { .tile.card .inside { padding: 0 14px; align-content: center; grid-template-rows: auto auto; } .tile.card svg { display: none; } }
 
   /* ---- what is playing */
-  .player { container-type: size; overflow: hidden; touch-action: pan-x pan-y; }
-  .player .haze { position: absolute; inset: -30px; background: center / cover; filter: blur(26px) saturate(1.4); opacity: 0; transition: opacity .5s; pointer-events: none; }
-  .player.covered .haze { opacity: .42; }
+  .player { container-type: size; touch-action: pan-x pan-y; }
+  .player .haze { position: absolute; inset: 0; border-radius: inherit; background: center / cover; opacity: 0; transition: opacity .5s; pointer-events: none; }
+  .player.covered .haze { opacity: var(--haze); }
   .player .inside { position: relative; height: 100%; display: grid; align-items: center; }
-  .player .art { grid-area: art; display: grid; place-items: center; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: #ffffff1f; color: var(--soft); }
+  .player .art { grid-area: art; display: grid; place-items: center; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: rgb(var(--tint) / 12%); color: var(--soft); }
   .player .art svg { width: 45%; height: 45%; max-width: 64px; }
   .player .art img { width: 100%; height: 100%; object-fit: cover; }
   .player .song { grid-area: song; min-width: 0; }
@@ -159,7 +168,7 @@
   .player .artist { font-size: 14px; color: var(--soft); }
   .player .song > .from { display: none; gap: 12px; overflow-x: auto; text-overflow: clip; scrollbar-width: none; }
   .player .from button { flex: none; padding: 5px 0; font-size: 12.500px; color: var(--soft); }
-  .player .from button:not(:only-child)[aria-pressed=true] { color: #fff; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+  .player .from button:not(:only-child)[aria-pressed=true] { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
   .player .seek { grid-area: seek; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12.500px; color: var(--soft); font-variant-numeric: tabular-nums; }
   .player .seek.fixed .slider { pointer-events: none; }
   .player .seek.fixed .lens { display: none; }
@@ -171,9 +180,9 @@
   .player .does button:active { background: var(--bright); transform: scale(1.08); transition-duration: .08s; }
   .player .does button:disabled { opacity: .35; pointer-events: none; }
   .player .does svg { width: 25px; height: 25px; }
-  .player .does [data-does=play] { background: #ffffffe6; color: #14181e; }
-  .player .does [data-does=shuffle], .player .does [data-does=repeat] { color: #ffffffa6; }
-  .player .does [aria-pressed=true] { color: #fff; box-shadow: inset 0 0 0 1.500px #ffffff70; }
+  .player .does [data-does=play] { background: var(--on); color: var(--on-ink); }
+  .player .does [data-does=shuffle], .player .does [data-does=repeat] { color: rgb(var(--tint) / 65%); }
+  .player .does [aria-pressed=true] { color: var(--ink); box-shadow: inset 0 0 0 1.500px rgb(var(--tint) / 44%); }
   /* One key high: the cover, the song and Play. */
   .player .inside { grid-template: "art song does" minmax(0, 1fr) / auto minmax(0, 1fr) auto; column-gap: 11px; padding: 0 12px; }
   .player .art { width: min(56px, 100cqh - 20px); }
@@ -212,6 +221,11 @@
     .player .does [data-does=shuffle], .player .does [data-does=repeat] { display: grid; }
     .player .title { font-size: 17px; }
   }
+  /* Just not enough for the names of the players. Those are on the Sound page too. */
+  @container (min-width: 260px) and (min-height: 140px) and (max-height: 176px) {
+    .player .inside { padding: 10px 16px 7px; }
+    .player .song > .from { display: none; }
+  }
   /* Tall: the cover gets the stage. */
   @container (min-width: 260px) and (min-height: 370px) {
     .player .inside { grid-template: "art" minmax(0, 1fr) "song" auto "seek" auto "does" auto / minmax(0, 1fr); row-gap: 10px; padding: 18px 20px 16px; }
@@ -230,27 +244,29 @@
   .session { position: relative; display: grid; grid-template: "mark name when" auto "mark what what" auto / auto minmax(0, 1fr) auto; column-gap: 12px; align-items: center; width: 100%; text-align: left; }
   #sessions .session { padding: 13px 16px 14px; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
   #sessions .session:active { background: var(--bright); transform: scale(1.02); }
-  .session i { grid-area: mark; width: 11px; height: 11px; border-radius: 6px; background: #ffffff70; }
+  .session i { grid-area: mark; width: 11px; height: 11px; border-radius: 6px; background: rgb(var(--tint) / 44%); }
   .session b { grid-area: name; font-weight: 600; font-size: 15px; }
   .session b, .session span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .session span { grid-area: what; font-size: 13px; color: var(--soft); }
   .session small { grid-area: when; font-size: 12.500px; color: var(--soft); font-variant-numeric: tabular-nums; }
-  .session.waiting i { background: #ffb03a; }
-  .session.waiting span { color: #ffd391; }
-  .session.working i { background: #5ab4ff; animation: work 1.8s ease-in-out infinite; }
+  .session.waiting i { background: var(--warn); }
+  .session.waiting span { color: var(--warn-ink); }
+  .session.background i { background: var(--busy); }
+  .session.session.others i { background: none; box-shadow: inset 0 0 0 2px var(--busy); }
+  .session.working i { background: var(--busy); animation: work 1.8s ease-in-out infinite; }
   @keyframes work { 50% { opacity: .35; } }
   .sessions.card { text-align: left; }
   .sessions.card .inside { padding: 11px 14px; display: flex; flex-flow: column wrap; align-content: start; gap: 9px 20px; overflow: hidden; }  /* wrapping hides a row that would be cut in half */
   .sessions.card .inside > * { width: 100%; }
   .sessions.card h2 { flex: none; font-size: 13px; font-weight: 500; color: var(--soft); }
   .sessions.card .session { flex: none; }
-  @container (max-height: 91px) { .sessions.card .session { display: none; } .sessions.card .inside { justify-content: center; } .sessions.card h2 { font-size: 15px; color: #fff; } }
-  .badge { position: absolute; top: 3px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ffb03a; color: #241500; font: 600 11px/17px -apple-system, "Segoe UI", system-ui, sans-serif; text-align: center; }
+  @container (max-height: 91px) { .sessions.card .session { display: none; } .sessions.card .inside { justify-content: center; } .sessions.card h2 { font-size: 15px; color: var(--ink); } }
+  .badge { position: absolute; top: 3px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--warn); color: #241500; font: 600 11px/17px var(--font); text-align: center; }
 
   /* ---- open apps that have no key */
   #open { flex: none; display: flex; gap: 8px; margin: 0 -14px -6px; padding: 0 14px 6px; overflow-x: auto; scrollbar-width: none; }
   #open::-webkit-scrollbar { display: none; }
-  #open button { flex: none; display: flex; align-items: center; gap: 7px; max-width: 180px; height: 42px; padding: 0 14px 0 10px; border-radius: 21px; transition: background-color .2s, transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+  #open button { flex: none; display: flex; align-items: center; gap: 7px; max-width: 180px; height: 42px; padding: 0 14px 0 10px; border-radius: var(--chip, 21px); transition: background-color .2s, transform .35s cubic-bezier(.3, 1.6, .5, 1); }
   #open button:active { background: var(--bright); transform: scale(1.05); transition-duration: .08s; }
   #open svg, #open img { flex: none; width: 24px; height: 24px; object-fit: contain; pointer-events: none; }
   #open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
@@ -259,8 +275,13 @@
   #sound { overflow-y: auto; scrollbar-width: none; margin: 0 -6px; padding: 0 6px 6px; width: auto; }
   #sound > * { flex: none; }
   #sound .player { height: 184px; }
-  #outputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--gap); }
-  #outputs .key { height: 84px; }
+  /* fitOutputs picks the columns, so that every row is full. */
+  #outputs { display: grid; gap: var(--gap); }
+  #outputs .key { height: 84px; padding: 4px 8px; }
+  #outputs .key span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; text-align: center; }
+  #outputs .key.side { height: 62px; flex-direction: row; justify-content: flex-start; gap: 11px; padding: 6px 14px; }
+  #outputs .key.side svg { flex: none; width: 27px; height: 27px; }
+  #outputs .key.side span { font-size: 13.500px; text-align: left; }
   #calls { padding: 12px 16px; text-align: left; font-size: 14px; }
   #calls b { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   #call { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px; text-align: left; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
@@ -284,19 +305,19 @@
   .tile output i { font-style: normal; font-size: 13px; font-weight: 500; margin-left: 2px; }
   .tile small { grid-area: more; font-size: 12px; color: var(--soft); }
   .tile svg { grid-area: trend; align-self: end; width: 100%; height: 28px; overflow: visible; }
-  .tile .area { fill: #ffffff26; stroke: none; }
+  .tile .area { fill: rgb(var(--tint) / 15%); stroke: none; }
   .tile .line { stroke-width: 2; vector-effect: non-scaling-stroke; }
-  .tile .at { stroke: #ffffff90; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .tile .at { stroke: rgb(var(--tint) / 56%); stroke-width: 1; vector-effect: non-scaling-stroke; }
   #apps { padding: 4px 14px 8px; }
   #apps > div { display: grid; grid-template-columns: 26px minmax(0, 1fr) 62px 68px; align-items: center; gap: 10px; min-height: 36px; font-size: 14px; }
   #apps img, #apps svg { width: 24px; height: 24px; object-fit: contain; color: var(--soft); }
   #apps span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #apps b { font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; color: var(--soft); }
-  #apps b.by { color: #fff; font-weight: 600; }
+  #apps b.by { color: var(--ink); font-weight: 600; }
   #apps .top { font-size: 13px; }
   #apps .top h2 { grid-column: 1 / 3; font-size: 13px; font-weight: 500; }
   #apps .top button { height: 44px; margin: 0 -8px 0 -6px; padding: 0 8px 0 0; text-align: right; font-size: 13px; color: var(--soft); }
-  #apps .top button[aria-pressed=true] { color: #fff; font-weight: 600; text-decoration: underline; text-underline-offset: 5px; }
+  #apps .top button[aria-pressed=true] { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 5px; }
 
   /* ---- trackpad */
   #typing { width: 100%; height: 48px; padding: 0 16px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 17px; border-radius: inherit; user-select: text; -webkit-user-select: text; }
@@ -304,7 +325,7 @@
   /* The arrows sit as on a keyboard, unless there is only room for one line. */
   .row { display: grid; grid-template-areas: "esc up tab back" "left down right enter"; grid-auto-columns: minmax(0, 1fr); grid-auto-rows: 50px; gap: 8px; }
   .typing .row { grid-template-areas: "esc tab left down up right back enter"; grid-auto-rows: 44px; gap: 6px; }
-  .row button { border-radius: 15px; font-size: 15px; display: grid; place-items: center; padding: 0; }
+  .row button { border-radius: var(--tap, 15px); font-size: 15px; display: grid; place-items: center; padding: 0; }
   .row [data-key=esc] { grid-area: esc; }
   .row [data-key=tab] { grid-area: tab; }
   .row [data-key=left] { grid-area: left; }
@@ -315,27 +336,27 @@
   .row [data-key=enter] { grid-area: enter; }
   .row button:active { background: var(--bright); }
   .row svg { width: 22px; height: 22px; }
-  #pad { flex: 1; min-height: 90px; display: grid; place-items: center; padding: 20px; border-radius: 26px; touch-action: none; text-align: center; color: var(--soft); font-size: 14px; }
-  #pad.touched { background: linear-gradient(155deg, #ffffff38, #ffffff1c 45%, #ffffff28); }
+  #pad { flex: 1; min-height: 90px; display: grid; place-items: center; padding: 20px; border-radius: var(--pad, 26px); touch-action: none; text-align: center; color: var(--soft); font-size: 14px; }
+  #pad.touched { background: linear-gradient(155deg, rgb(var(--tint) / 22%), rgb(var(--tint) / 11%) 45%, rgb(var(--tint) / 16%)); }
   #pad p { max-width: 24em; pointer-events: none; }
 
   /* ---- tabs: one lens slides along the bar and magnifies what is under it */
-  nav { grid-area: nav; --count: 4; --tab: 0; margin-top: 12px; height: 62px; border-radius: 31px !important; transition: --tab .45s cubic-bezier(.3, 1.25, .5, 1); }
+  nav { grid-area: nav; --count: 4; --tab: 0; margin-top: 12px; height: 62px; border-radius: var(--bar, 31px) !important; transition: --tab .45s cubic-bezier(.3, 1.25, .5, 1); }
   .tabs { position: absolute; inset: 4px; display: grid; grid-template-columns: repeat(var(--count), 1fr); }
-  .tabs button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; font-size: 11px; color: var(--soft); border-radius: 27px; }
+  .tabs button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; font-size: 11px; color: var(--soft); border-radius: var(--tab-round, 27px); }
   .tabs svg { width: 24px; height: 24px; }
   nav > .tabs {
     --from: calc(var(--tab) * 100% / var(--count)); --to: calc((var(--tab) + 1) * 100% / var(--count));
     -webkit-mask: linear-gradient(90deg, #000 var(--from), transparent var(--from), transparent var(--to), #000 var(--to));
     mask: linear-gradient(90deg, #000 var(--from), transparent var(--from), transparent var(--to), #000 var(--to));
   }
-  nav > .lens { position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / var(--count)); border-radius: 27px; overflow: hidden; pointer-events: none; background: var(--bright); box-shadow: 0 3px 12px #0004, inset 0 0 10px #ffffff33; transform: translateX(calc(var(--tab) * 100%)); }
+  nav > .lens { position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / var(--count)); border-radius: var(--tab-round, 27px); overflow: hidden; pointer-events: none; background: var(--pick); box-shadow: 0 3px 12px #0004, inset 0 0 10px rgb(var(--tint) / 20%); transform: translateX(calc(var(--tab) * 100%)); }
   nav > .lens .tabs { inset: 0 auto 0 0; width: calc(var(--count) * 100%); transform-origin: calc((var(--tab) + .5) * 100% / var(--count)) 50%; transform: translateX(calc(var(--tab) * -100% / var(--count))) scale(1.13); }
-  nav > .lens button { color: #fff; }
+  nav > .lens button { color: var(--pick-ink); }
 
   .typing nav { display: none; }  /* the phone's keyboard is up */
 
-  #toast { position: fixed; left: 14px; right: 14px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 84px); margin: auto; width: fit-content; max-width: 420px; padding: 11px 16px; border-radius: 14px; background: #fff; color: #17181b; font-size: 14px; box-shadow: 0 8px 24px #0006; }
+  #toast { position: fixed; left: 14px; right: 14px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 84px); margin: auto; width: fit-content; max-width: 420px; padding: 11px 16px; border-radius: 14px; background: var(--toast); color: var(--toast-ink); font-size: 14px; box-shadow: 0 8px 24px #0006; }
 
   /* ---- narrow: small phones and the outside of folding ones */
   @media (max-width: 340px) {
@@ -356,7 +377,8 @@
     #sound .player { height: 172px; }
     nav { height: 54px; margin-top: 10px; }
     #open button { height: 36px; }
-    #outputs .key { height: 66px; }
+    #outputs .key { height: 74px; }
+    #outputs .key.side { height: 54px; }
   }
 
   /* ---- a phone on its side: the tabs move to the edge, so the little height there is goes to the page */
@@ -379,6 +401,7 @@
     #sound #mixer { grid-column: 2; grid-row: 1 / 6; }
     #sound .player { height: 164px; }
     #outputs .key { height: 74px; }
+    #outputs .key.side { height: 52px; }
     #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; }
     #open button { height: 34px; }
     #stats:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
@@ -410,7 +433,7 @@
   /* ---- tablets, unfolded phones and computers */
   @media (min-width: 600px) and (min-height: 521px) {
     :root { --gap: 14px; --round: 24px; }
-    body { padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); justify-items: center; }
+    body { --top: max(20px, env(safe-area-inset-top)); padding: var(--top) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); justify-items: center; }
     header, main, #problem { width: 100%; max-width: 1080px; }
     header { font-size: 15px; padding-bottom: 14px; }
     main > section, .page { gap: 16px; }
@@ -419,9 +442,10 @@
     .panel { padding: 8px 20px; }
     .level { height: 52px; gap: 14px; }
     #deck .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
-    nav { width: min(100%, 480px); height: 66px; margin-top: 18px; border-radius: 33px !important; }
+    nav { width: min(100%, 480px); height: 66px; margin-top: 18px; border-radius: var(--bar, 33px) !important; }
     .tabs button { font-size: 12px; }
     #outputs .key { height: 104px; }
+    #outputs .key.side { height: 72px; padding: 6px 14px; }
     #tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .tile { grid-template-rows: auto auto 48px; padding: 14px 18px 16px; }
     .tile svg { height: 40px; }
@@ -434,7 +458,86 @@
     #sound #mixer { grid-column: 2; grid-row: 1 / 6; }
     #sessions:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; }
   }
-  @media (prefers-reduced-transparency: reduce) { .glass, .slider .lens { background-color: #2a3440; -webkit-backdrop-filter: none; backdrop-filter: none; } #wall { background: #0b0e13; } }
+
+  /* ---- themes. All but Glass are flat, which is also less work for the phone. themes.rs has their colours for the laptop's window. */
+  :where(:root:not([data-theme=glass])) { --frost: none; }
+  :where(:root:not([data-theme=glass])) .slider .lens::before { display: none; }
+  :where(:root:not([data-theme=glass])) .slider .lens { box-shadow: 0 1px 4px #0006; }
+  :where(:root:not([data-theme=glass])) nav > .lens { box-shadow: none; }
+
+  /* Black, with nothing but outlines. A pressed key turns white. */
+  [data-theme=midnight] {
+    --page: #000; --wall: #000; --soft: #b6bac2; --round: 22px;
+    --clear: #000; --bright: #fff; --shade: none;
+    --rim: linear-gradient(#33363d, #33363d); --film: linear-gradient(#fff, #fff);
+    --on: #fff; --on-ink: #000; --knob: #fff; --pick: #fff; --pick-ink: #000; --haze: .3;
+  }
+  [data-theme=midnight] :is(.key:not(.off, .live), .row button, #open button):active { color: #000; --soft: #000; }
+
+  /* Warm paper and ink, with a red pencil. */
+  [data-theme=paper] {
+    color-scheme: light; --font: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+    --page: #e9e2d3; --wall: #e9e2d3; --tint: 58 44 26; --ink: #29231b; --soft: #665b4c; --head: #e9e2d3; --band: #29231b; --round: 12px;
+    --clear: #fffcf5; --bright: #f1e7d3; --shade: 0 1px 1px #5a45221f, 0 5px 14px #5a45221f;
+    --rim: linear-gradient(#5a45222e, #5a45222e); --film: linear-gradient(transparent, transparent);
+    --off: #b8321f; --off-ink: #b8321f; --call: #2b6e45; --warn: #d98a12; --warn-ink: #8a5000; --busy: #2f6fb5;
+    --on: #b8321f; --on-ink: #fffcf5; --fill: #b8321f; --knob: #b8321f; --pick: #29231b; --pick-ink: #fffcf5;
+    --toast: #29231b; --toast-ink: #fffcf5; --haze: .16; --bar: 16px; --tab-round: 12px; --chip: 12px; --tap: 12px; --pad: 12px;
+  }
+
+  /* A green screen from before there were windows. */
+  [data-theme=terminal] {
+    --font: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Roboto Mono", monospace;
+    --page: #07100b; --wall: #07100b; --tint: 120 240 160; --ink: #d3f8de; --soft: #8fc3a1; --round: 5px;
+    --clear: #0c1912; --bright: #17402a; --shade: none;
+    --rim: linear-gradient(#25533a, #25533a); --film: linear-gradient(transparent, transparent);
+    --on: #63e694; --on-ink: #04120a; --fill: #63e694; --knob: #63e694; --pick: #63e694; --pick-ink: #04120a; --sign: #63e694;
+    --toast: #63e694; --toast-ink: #04120a; --busy: #6fd0ff; --haze: .1; --bar: 7px; --tab-round: 4px; --chip: 5px; --tap: 5px; --pad: 5px;
+  }
+  [data-theme=terminal] :is(.keys .key, #outputs .key:not(.on), #call:not(.live), .row button, #open button) > svg { color: var(--sign); }
+  [data-theme=terminal] .slider .lens { width: 14px; border-radius: 2px; left: calc(var(--at, 0) * (100% - 14px)); }
+  [data-theme=terminal] .session.done i { background: #51695b; }
+  [data-theme=terminal] #name::before { content: '> '; color: var(--sign); }
+  [data-theme=terminal] body { font-size: 14px; letter-spacing: -.02em; }
+
+  /* Real keys that go down, and small dark displays between them. */
+  [data-theme=keyboard] {
+    color-scheme: light; --font: ui-rounded, "SF Pro Rounded", -apple-system, "Segoe UI", system-ui, sans-serif;
+    --page: #cfcabf; --wall: linear-gradient(#d8d3c9, #c5bfb3); --tint: 40 34 24; --ink: #26231e; --soft: #4d483f; --head: #cfc9bd; --band: #211f1b; --round: 13px;
+    --clear: linear-gradient(#fbf9f5, #ebe6dc); --bright: linear-gradient(#e6e0d5, #ece7dd); --shade: 0 4px 0 #9f9889, 0 7px 10px #3a2f1a38;
+    --rim: linear-gradient(#fff, #ffffff00 30%); --film: linear-gradient(transparent, transparent);
+    --off: #b8321f; --off-ink: #ff9d8a; --on: linear-gradient(#ff8a4a, #f2641c); --on-ink: #211000; --fill: #ff7a33; --knob: linear-gradient(#fbf9f5, #cfc9bd);
+    --pick: linear-gradient(#ff8a4a, #f2641c); --pick-ink: #211000; --toast: #211f1b; --toast-ink: #f6f2ea; --haze: .34; --bar: 18px; --tab-round: 14px; --chip: 12px; --tap: 11px; --pad: 18px;
+  }
+  [data-theme=keyboard] :is(.panel, .player, .card, .tile, #sessions .session, #apps, nav, #calls, #mouse > .glass:first-child) {
+    --tint: 255 255 255; --ink: #f6f2ea; --soft: #c2bcaf; color: var(--ink);
+    --clear: #211f1b; --bright: #35322c; --shade: inset 0 2px 5px #000a, 0 1px 0 #ffffff8c; --rim: linear-gradient(#0006, #0006);
+    background: var(--clear); box-shadow: var(--shade);
+  }
+  [data-theme=keyboard] #pad { background: #bdb6a8; box-shadow: inset 0 2px 6px #3a2f1a4d, 0 1px 0 #ffffff8c; }
+  [data-theme=keyboard] #pad.touched { background: #b3ab9c; }
+  [data-theme=keyboard] .key.on { box-shadow: 0 4px 0 #a5400c, 0 7px 10px #3a2f1a38; }
+  [data-theme=keyboard] :is(.key.off, .key.live, #call.live) { box-shadow: 0 4px 0 #0006, 0 7px 10px #3a2f1a38; }
+  [data-theme=keyboard] :is(.key, .row button, #open button, #call):active { transform: translateY(3px); box-shadow: 0 1px 0 #9f9889, 0 2px 3px #3a2f1a4d; }
+  [data-theme=keyboard] .key span, [data-theme=keyboard] .row button { font-weight: 600; }
+
+  /* The sky just after the sun has gone. */
+  [data-theme=dusk] {
+    --font: ui-rounded, "SF Pro Rounded", -apple-system, "Segoe UI", system-ui, sans-serif;
+    --page: #221640; --wall: linear-gradient(172deg, #221640, #4c2464 34%, #9c3b6c 62%, #dd6a5e 84%, #f2a06a);
+    --soft: #ffe9dfe6; --round: 26px; --clear: #1d0b33a0; --bright: #ffffff4d; --shade: none;
+    --rim: linear-gradient(160deg, #ffd9b859, #ffffff14 60%); --film: linear-gradient(transparent, transparent);
+    --on: #ffd3a3; --on-ink: #3a1230; --fill: #ffd3a3; --knob: #fff1e2; --pick: #ffd3a3; --pick-ink: #3a1230; --warn: #ffd34d; --warn-ink: #ffe59a; --busy: #8fd3ff;
+    --toast: #ffe9d6; --toast-ink: #3a1230; --haze: .34; --tap: 18px;
+  }
+
+  /* An iPhone always writes its clock in white, so light themes have a dark top. */
+  @media (orientation: portrait), (min-height: 521px) {
+    :is([data-theme=paper], [data-theme=keyboard]) #wall::before { content: ''; position: absolute; inset: 0 0 auto; height: calc(var(--top) + 31px); background: var(--band); }
+    :is([data-theme=paper], [data-theme=keyboard]) header { padding-bottom: 23px; }
+  }
+  @media (min-width: 600px) and (min-height: 521px) { #wall { --top: max(20px, env(safe-area-inset-top)); } }
+  @media (prefers-reduced-transparency: reduce) { .glass, .slider .lens { background-color: #2a3440; -webkit-backdrop-filter: none; backdrop-filter: none; } [data-theme=glass] #wall { background: #0b0e13; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01s !important; } .key:active, #call:active { transform: none; } }
 </style>
 </head>
@@ -527,7 +630,7 @@ function connect() {
     if (message.t === 'deck') {
       if (page && page !== message.page) return location.reload();  // the deck was updated
       page = message.page;
-      setOnline(true); showDeck(message); wantStats(); roomTold = ''; tellRoom();
+      setOnline(true); setTheme(message.theme); showDeck(message); wantStats(); roomTold = ''; tellRoom();
     }
     else if (message.t === 'stats') showStats(message);
     else if (message.t === 'state') showState(message);
@@ -566,6 +669,12 @@ let toastTimer;
 function toast(text) {
   $('toast').textContent = text; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 3500);
+}
+
+const themeOf = document.documentElement;
+function setTheme(name) {
+  if (name && name !== themeOf.dataset.theme) { themeOf.dataset.theme = name; fitKeys(); }
+  document.querySelector('meta[name=theme-color]').content = getComputedStyle(themeOf).getPropertyValue(/paper|keyboard/.test(name) ? '--band' : '--page').trim();
 }
 
 // ------------------------------------------------------------------- deck
@@ -779,7 +888,24 @@ function showOpen({ deck = [], others = [] } = {}) {
   }));
 }
 
+// As many next to each other as fit, spread so that no row ends in a gap. The first ones get the most room.
+function fillRows(box, narrowest) {
+  const all = [...box.children], wide = box.clientWidth, gap = parseFloat(getComputedStyle(box).columnGap) || 0;
+  if (!all.length || !wide) return;
+  const rows = Math.ceil(all.length / Math.max(1, Math.floor((wide + gap) / (narrowest + gap)))), few = Math.floor(all.length / rows);
+  const longer = all.length % rows, columns = longer ? few * (few + 1) : few;
+  box.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+  all.forEach((one, index) => {
+    const inRow = index < (rows - longer) * few ? few : few + 1;
+    one.style.gridColumn = `span ${columns / inRow}`;
+    one.classList.toggle('side', (wide - gap * (inRow - 1)) / inRow >= 146);
+  });
+}
+
 // ------------------------------------------------------------------ sound
+const fitOutputs = () => fillRows($('outputs'), 104);
+new ResizeObserver(fitOutputs).observe($('outputs'));
+
 let outputsShown = '';
 function showOutputs(outputs, callsElsewhere) {
   const now = JSON.stringify([outputs, callsElsewhere]);
@@ -795,6 +921,7 @@ function showOutputs(outputs, callsElsewhere) {
     key.onclick = () => send({ t: 'output', id: output.id });
     return key;
   }));
+  fitOutputs();
   const active = outputs.find(output => output.active);
   $('calls').hidden = !callsElsewhere || !active;
   if (!active) return;
@@ -914,6 +1041,17 @@ const minutes = ms => {
   return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`;
 };
 
+// The picture's colours without its shapes: made tiny and stretched again, which looks like a blur and costs nothing.
+function softened(image) {
+  for (const side of [64, 16, 5, 20, 80]) {
+    const canvas = document.createElement('canvas'), paint = canvas.getContext('2d');
+    canvas.width = canvas.height = side; paint.imageSmoothingQuality = 'high';
+    paint.drawImage(image, 0, 0, side, side);
+    image = canvas;
+  }
+  return `url(${image.toDataURL()})`;
+}
+
 class Player {
   constructor(kind) {
     this.element = document.createElement('div');
@@ -1009,7 +1147,7 @@ class Player {
     image.onload = () => {
       if (this.cover !== cover) return;
       this.part('.art').replaceChildren(image);
-      this.part('.haze').style.backgroundImage = `url(${address})`;
+      this.part('.haze').style.backgroundImage = softened(image);
       this.element.classList.add('covered');
     };
     image.onerror = () => this.cover === cover && clear();
@@ -1053,11 +1191,13 @@ const ago = ms => {
   const minutes = Math.floor((Date.now() + skew - ms) / 60000);
   return minutes < 1 ? 'now' : minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`;
 };
-const doing = session => session.status === 'waiting' ? session.why || 'Waiting for you' : session.status === 'working' ? 'Working' : 'Done';
+// It ending its turn doesn't mean that the work is done.
+const doing = session => session.status === 'waiting' ? session.why || 'Waiting for you' : session.status === 'working' ? 'Working'
+  : session.status === 'background' ? 'Still running something' : session.others ? 'Another session here is working' : 'Your turn';
 
 function sessionRow(session, kind) {
   const row = document.createElement(kind);
-  row.className = `session ${session.status}`;
+  row.className = `session ${session.others ? 'others' : session.status}`;
   row.innerHTML = '<i></i><b></b><small></small><span></span>';
   row.querySelector('b').textContent = session.name || session.tool;
   row.querySelector('small').textContent = session.since ? ago(session.since) : '';
@@ -1074,9 +1214,9 @@ class Sessions {
     this.element.onclick = () => state.sessions && openTab('sessions');
   }
   show() {
-    const all = state.sessions || [], many = status => all.filter(session => session.status === status).length;
+    const all = state.sessions || [], many = (...of) => all.filter(session => of.includes(session.status)).length;
     const title = document.createElement('h2');
-    title.textContent = many('waiting') ? `${many('waiting')} waiting for you` : many('working') ? `${many('working')} working` : all.length ? 'All done' : 'No coding sessions';
+    title.textContent = many('waiting') ? `${many('waiting')} waiting for you` : many('working', 'background') ? `${many('working', 'background')} working` : all.length ? 'None working' : 'No coding sessions';
     this.element.firstChild.replaceChildren(title, ...all.map(session => sessionRow(session, 'div')));
   }
 }
@@ -1093,7 +1233,7 @@ function showSessions(all) {
     const was = before?.get(session.id);
     if (!was || was === session.status || !$('sessions').hidden) continue;
     if (session.status === 'waiting') toast(`${session.name}: ${doing(session).toLowerCase()}`);
-    else if (was === 'working') toast(`${session.name} is done`);
+    else if (session.status === 'done' && !session.others) toast(`${session.name}: your turn`);
   }
   if (state.now) before = new Map(all.map(session => [session.id, session.status]));
   const now = JSON.stringify(all.map(session => [session, session.since && ago(session.since)]));
@@ -1164,7 +1304,8 @@ class Tile {
   }
 }
 
-const tiles = new Map();
+const tiles = new Map(), fitTiles = () => fillRows($('tiles'), innerWidth < 600 ? 128 : 200);
+new ResizeObserver(fitTiles).observe($('tiles'));
 let statsAt = 0, sortBy = 'processor', lastApps = [];
 try { sortBy = localStorage.getItem('sort') === 'memory' ? 'memory' : 'processor'; } catch {}
 
@@ -1173,7 +1314,7 @@ function showStats({ processor, processes, memory, graphics, disk, network, apps
   if (Date.now() - statsAt > 8000) for (const tile of [...tiles.values(), ...onDeck]) tile.past = [];  // the trend must not hide a gap
   statsAt = Date.now();
   const of = (used, total) => `${size(used)[1] === size(total)[1] ? size(used)[0] : size(used).join(' ')} of ${size(total).join(' ')}`;
-  const readings = [['Processor', percent, 100, processor, `${processes} processes`],
+  const known = tiles.size, readings = [['Processor', percent, 100, processor, `${processes} processes`],
     ['Memory', percent, 100, Math.round(memory.used / memory.total * 100), of(memory.used, memory.total)],
     ...graphics.map(card => [card.name, percent, 100, card.busy, card.total ? of(card.used, card.total) : `${size(card.used).join(' ')} memory`]),
     ...disk ? [['Disk', percent, 100, disk.busy, rate(disk.rate).join(' ')]] : [],
@@ -1187,6 +1328,7 @@ function showStats({ processor, processes, memory, graphics, disk, network, apps
   }
   lastApps = apps; listApps();
   $('waiting').hidden = true; $('tiles').hidden = $('apps').hidden = false;
+  if (tiles.size !== known) fitTiles();
 }
 
 const sorts = [['processor', 'CPU'], ['memory', 'Memory']].map(([by, label]) => {
@@ -1347,11 +1489,19 @@ let lastTab = null;
 try { lastTab = localStorage.getItem('tab'); } catch {}
 if (lastTab === 'sessions') showTab(lastTab, true);  // until the laptop says otherwise
 openTab(tabs.some(tab => tab.dataset.tab === lastTab) ? lastTab : 'deck');
+// Opened from the Home Screen, iPhones make the page shorter than the screen by the height of their status bar.
+function fillScreen() {
+  const upright = innerHeight > innerWidth, whole = upright ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+  const missing = navigator.standalone ? whole - innerHeight : 0;
+  if (missing > 0 && missing < 90) document.body.parentNode.style.setProperty('--screen', `${whole}px`);
+  else document.body.parentNode.style.removeProperty('--screen');
+}
+addEventListener('resize', fillScreen); fillScreen();
 // The iPhone keyboard covers the page instead of resizing it. Shrink to what is still visible.
 window.visualViewport?.addEventListener('resize', () => {
   const keyboard = innerHeight - visualViewport.height > 120;
   document.body.classList.toggle('typing', keyboard);
-  document.body.style.setProperty('--height', keyboard ? `${visualViewport.height}px` : '100dvh');
+  if (keyboard) document.body.style.setProperty('--height', `${visualViewport.height}px`); else document.body.style.removeProperty('--height');
   scrollTo(0, 0);
 });
 document.addEventListener('touchstart', () => {}, { passive: true });  // makes :active work on iPhone

@@ -8,7 +8,8 @@ coding session is waiting for you.
 ![The Sidelap window on the laptop, with the Deck and Sound pages on two phones](docs/hero.webp)
 
 - **Nothing to install on the phone.** Scan a code and the deck opens in the browser. Any iPhone, iPad or Android works.
-- **Your own layout:** apps, shortcuts, websites, music, clocks and more, in any size and on as many pages as you like.
+- **Ready in one click:** pick a layout for everyday use, music, calls, office work or coding, or make your own.
+- **Six looks:** glass over your wallpaper, or one of five themes.
 - **Private:** it works over your own Wi-Fi, your phone's hotspot or the USB cable, never through the internet.
 - **Light:** it uses next to nothing while it waits next to the clock.
 
@@ -31,6 +32,12 @@ A Mac version is on its way. See [On a Mac](#on-a-mac).
 It fits every screen, upright or sideways, from small phones to tablets.
 
 ![The deck on a tablet and on a phone held sideways](docs/devices.webp)
+
+## Themes
+
+![The deck in six themes: Glass, Midnight, Paper, Terminal, Keyboard and Dusk](docs/themes.webp)
+
+In the window, click the name next to **Theme** and pick one. Your phone changes right away.
 
 ## Start
 
@@ -90,7 +97,17 @@ Whatever plays on the laptop shows its cover, title and artist on the Sound page
 
 The **Sessions** page is there if you use Claude Code (in its app or a terminal) or Codex on the laptop. Sessions that wait
 for you come first: with a question, or for permission. The number on the tab says how many. Tap a session to bring its
-window to the front. Codex doesn't say when it is waiting, so its sessions are only working or done.
+window to the front.
+
+| It says | What that means |
+| --- | --- |
+| **Has a question**, **Needs your permission** | It can't go on without you. |
+| **Working** | It is busy. |
+| **Still running something** | It stopped writing, but a command it started is still going, such as a build. |
+| **Another session here is working** | It has nothing to do itself, but another session in the same folder does. |
+| **Your turn** | It finished and nothing is running. It can't tell whether the whole job is done. |
+
+Codex doesn't say when it is waiting, so its sessions are only working or your turn.
 
 ## The Sound page
 
@@ -106,20 +123,39 @@ Processor, memory, graphics cards, disk, network and the ten apps using the most
 - Tap **CPU** or **Memory** to sort the apps.
 - The laptop only measures while this page or one of its cards is on screen.
 
+## Choose a layout
+
+In the window, next to **Layout**, click **Choose**. Each layout is shown as it will look on your phone, with your own apps.
+Click one to see all its pages, then **Use this layout**.
+
+| For everyone | |
+| --- | --- |
+| **Everyday** | What's playing, quick controls and your most used apps. A new laptop starts with this one. |
+| **Simple** | Eight big buttons. |
+| **Music and films** | A big player for the sofa. |
+| **Calls and slides** | Mute with one tap, and a second page for your slides. |
+| **Office** | Copy, paste and windows side by side. |
+
+| For people who code | |
+| --- | --- |
+| **Coding** | Sessions that wait for you, your tools, and VS Code shortcuts. |
+| **AI assistants** | Say yes, stop, or send a ready-made prompt to Claude Code or Codex. |
+| **Laptop at a glance** | Live numbers. |
+| **Full desk** | Four pages with all of it. |
+
+A layout you made yourself is kept: **Back to my own** brings it back.
+
 ## Change the layout
 
-In the window, next to **Layout**, click **Edit**. You see your phone's screen, and your phone follows right away.
+Next to **Layout**, click **Edit**. You see your phone's screen, and your phone follows right away.
 
 - **Move:** drag a button. Drop it on another page's name to move it there.
 - **Resize:** drag its corner. Anything can be up to 4 wide and 4 high.
 - **Add:** drag from the list, or click. There are apps, controls and cards: what's playing, coding sessions, a clock,
   sliders and live numbers. For a website or shortcut, type it in the search field, such as `youtube.com` or `ctrl+shift+t`.
 - **Pages:** **+** next to the names adds one.
-- **Layouts** are ready-made sets: Everyday, Most used apps, Music, Calls, Work, Browser and Slides. Your own
-  arrangement is kept as **Your earlier buttons**, so you can try them freely.
 
-A new laptop starts with the Everyday layout, made from the apps it has. The apps you use most come first; that count comes
-from Windows and stays on the laptop.
+Which apps you use most comes from Windows and stays on the laptop.
 
 ### By hand
 
@@ -136,7 +172,8 @@ and its own `buttons`. Each button has a `label`, a `"size": "2x1"` if it is lar
 | `do` | `"do": "mic"` | `play`, `next`, `previous`, `mute`, `mic`, `lock` or `call` |
 | `card` | `"card": "music"` | `music`, `sessions`, `volume`, `brightness`, `clock`, `processor`, `memory`, `graphics`, `disk`, `network` or `space` |
 
-For the other actions, `icon` can be any name in `web/icons.json`.
+For the other actions, `icon` can be any name in `web/icons.json`. A `theme` next to the pages is one of `glass`, `midnight`, `paper`,
+`terminal`, `keyboard` or `dusk`.
 
 The `sound` part of the same file sets which output call mode uses, and hides outputs and apps you never need.
 Names only have to match the beginning (for outputs, any part) of what Windows shows.
@@ -174,7 +211,7 @@ Spotify, and the menu bar icon.
 
 ## The look
 
-The background is your laptop's own wallpaper, darkened so text stays readable. It changes when you change your wallpaper
+In the Glass theme the background is your laptop's own wallpaper, darkened so text stays readable. It changes when you change your wallpaper
 and reopen the deck. If your phone has Reduce Transparency on, the glass becomes solid.
 
 ## Good to know

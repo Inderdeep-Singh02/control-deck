@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::grid::Size;
 use crate::pc;
+use crate::themes::THEMES;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -72,6 +73,8 @@ pub struct Deck {
     pub hide_apps: Vec<String>,
     /// Whether to look for new versions.
     pub updates: bool,
+    /// How the phone's page looks, one of THEMES.
+    pub theme: &'static str,
 }
 
 impl Default for Deck {
@@ -85,6 +88,7 @@ impl Default for Deck {
             hide_outputs: Vec::new(),
             hide_apps: Vec::new(),
             updates: true,
+            theme: THEMES[0].id,
         }
     }
 }
@@ -218,9 +222,8 @@ fn parse_pages(file: &Value) -> Result<Deck, String> {
     Ok(deck)
 }
 
-/// Puts new pages in deck.json and leaves the rest of the file as it was.
-pub fn save(path: &Path, pages: &[Value]) -> Result<(), String> {
-    parse_pages(&json!({"pages": pages}))?;
+/// Changes something in deck.json and leaves the rest of the file as it was.
+fn change(path: &Path, act: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let problem = |error: std::io::Error| format!("deck.json could not be saved: {error}");
     let mut file = Map::new();
     if let Ok(text) = std::fs::read_to_string(path) {
@@ -230,6 +233,27 @@ pub fn save(path: &Path, pages: &[Value]) -> Result<(), String> {
             _ => std::fs::rename(path, path.with_file_name("deck.broken.json")).map_err(problem)?,
         }
     }
+    act(&mut file);
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, lay_out(&file)).map_err(problem)?;
+    std::fs::rename(&temporary, path).map_err(problem)
+}
+
+pub fn save_theme(path: &Path, theme: &str) -> Result<(), String> {
+    let known = THEMES.iter().find(|known| known.id == theme).ok_or("There is no such theme")?;
+    // Changing only the looks of a file that can't be read would throw away what is in it.
+    read(path)?;
+    change(path, |file| {
+        file.insert("theme".into(), json!(known.id));
+    })
+}
+
+pub fn save(path: &Path, pages: &[Value]) -> Result<(), String> {
+    parse_pages(&json!({"pages": pages}))?;
+    change(path, |file| put_pages(file, pages))
+}
+
+fn put_pages(file: &mut Map<String, Value>, pages: &[Value]) {
     // One plain page stays a simple list, which is easier to change by hand.
     let (key, value) = match pages {
         [only] if *only == page(FIRST_PAGE, true, only["buttons"].as_array().cloned().unwrap_or_default()) => {
@@ -245,9 +269,6 @@ pub fn save(path: &Path, pages: &[Value]) -> Result<(), String> {
         file.retain(|name, _| name == key || !is_layout(name));
     }
     file.insert(key.into(), value);
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, lay_out(&file)).map_err(problem)?;
-    std::fs::rename(&temporary, path).map_err(problem)
 }
 
 /// One button per line, so the file stays easy to read and change by hand.
@@ -292,6 +313,11 @@ fn parse(text: &str) -> Result<Deck, String> {
     deck.version = format!("{:016x}", hasher.finish());
     if let Some(updates) = file.get("updates") {
         deck.updates = updates.as_bool().ok_or("\"updates\" in deck.json can be true or false")?;
+    }
+    if let Some(theme) = file.get("theme") {
+        let known = THEMES.iter().find(|known| theme.as_str() == Some(known.id));
+        let names = || format!("\"theme\" in deck.json can be {}", THEMES.map(|theme| theme.id).join(", "));
+        deck.theme = known.ok_or_else(names)?.id;
     }
     if let Some(sound) = file.get("sound") {
         let wrong = "\"sound\" in deck.json: call_output is a name, hide_outputs and hide_apps are lists of names";
@@ -352,6 +378,11 @@ mod tests {
         assert!(save(&path, &[page("Main", true, vec![json!({"do": "explode"})])]).is_err() && save(&path, &[]).is_err());
         save(&path, &new).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        // The look is one more line in the file, and the buttons stay.
+        save_theme(&path, "dusk").unwrap();
+        let deck = read(&path).unwrap();
+        assert_eq!((deck.written.as_slice(), deck.theme), (&new[..], "dusk"));
+        assert!(save_theme(&path, "pink").is_err());
         // A file with a typo is put aside, not lost.
         std::fs::write(&path, "{oops").unwrap();
         save(&path, &[page("Main", true, vec![])]).unwrap();
@@ -408,6 +439,8 @@ mod tests {
         assert_eq!(error(r#"{"buttons": [], "updates": "no"}"#), "\"updates\" in deck.json can be true or false");
         assert!(parse(r#"{"buttons": []}"#).unwrap().updates);
         assert!(!parse(r#"{"buttons": [], "updates": false}"#).unwrap().updates);
+        assert_eq!(parse(r#"{"buttons": [], "theme": "paper"}"#).unwrap().theme, "paper");
+        assert!(error(r#"{"buttons": [], "theme": "pink"}"#).starts_with("\"theme\" in deck.json can be glass, midnight"));
         let one_of = "Button 1 (\"A\") in deck.json needs exactly one of: do, keys, app, open, text, card";
         assert_eq!(error(r#"{"buttons": [{"label": "A"}]}"#), one_of);
         assert_eq!(error(r#"{"buttons": [{"label": "A", "do": "play", "keys": "a"}]}"#), one_of);

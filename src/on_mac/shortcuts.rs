@@ -1,6 +1,6 @@
 //! The controls people can choose from, with the Mac's own shortcuts.
 
-use crate::controls::{BROWSER, Control, EDITING, LAPTOP, SLIDES, SOUND, control};
+use crate::controls::{AGENTS, BROWSER, CODING, Control, EDITING, LAPTOP, SLIDES, SOUND, control};
 
 pub const CONTROLS: &[Control] = &[
     control(SOUND, "previous", "Previous", "previous", "do", "previous"),
@@ -9,6 +9,7 @@ pub const CONTROLS: &[Control] = &[
     control(SOUND, "sound", "Sound", "sound", "do", "mute"),
     control(SOUND, "volume-down", "Quieter", "volume-down", "keys", "volumedown"),
     control(SOUND, "volume-up", "Louder", "volume-up", "keys", "volumeup"),
+    control(SOUND, "full-video", "Fill screen", "expand", "keys", "f"),
     control(SOUND, "mic", "Mic", "mic", "do", "mic"),
     control(SOUND, "call", "Call", "call", "do", "call"),
     control(LAPTOP, "switch", "Last app", "switch", "keys", "cmd+tab"),
@@ -38,4 +39,20 @@ pub const CONTROLS: &[Control] = &[
     control(SLIDES, "start-slides", "Start slides", "play", "keys", "alt+cmd+p"),
     control(SLIDES, "end-slides", "End slides", "close", "keys", "esc"),
     control(SLIDES, "black-screen", "Black screen", "hide", "keys", "b"),
+    control(CODING, "palette", "Commands", "list", "keys", "cmd+shift+p"),
+    control(CODING, "open-file", "Go to file", "file", "keys", "cmd+p"),
+    control(CODING, "find-all", "Find in all", "search", "keys", "cmd+shift+f"),
+    control(CODING, "terminal", "Terminal", "terminal", "keys", "ctrl+`"),
+    control(CODING, "comment", "Comment", "comment", "keys", "cmd+/"),
+    control(CODING, "format", "Format", "format", "keys", "shift+alt+f"),
+    control(CODING, "rename", "Rename", "pencil", "keys", "f2"),
+    control(CODING, "definition", "Definition", "target", "keys", "f12"),
+    control(CODING, "run", "Run", "play", "keys", "f5"),
+    control(CODING, "breakpoint", "Breakpoint", "bug", "keys", "f9"),
+    control(CODING, "step", "Step over", "step", "keys", "f10"),
+    control(CODING, "save", "Save", "save", "keys", "cmd+s"),
+    control(AGENTS, "yes", "Yes", "enter", "keys", "enter"),
+    control(AGENTS, "stop", "Stop", "stop", "keys", "esc"),
+    control(AGENTS, "earlier", "Earlier", "up", "keys", "up"),
+    control(AGENTS, "mode", "Mode", "switch", "keys", "shift+tab"),
 ];

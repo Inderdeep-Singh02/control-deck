@@ -61,8 +61,10 @@ pub struct Snapshot {
     pub needs_access: bool,
     /// As written in deck.json.
     pub pages: Vec<Value>,
-    /// What a page had before the person picked a ready-made layout.
-    pub earlier_buttons: Vec<Value>,
+    /// The pages the person had before they picked a ready-made layout.
+    pub own_pages: Vec<Value>,
+    /// The look of the phone's page, by its ID.
+    pub theme: String,
     /// The room the last phone had, upright and sideways.
     pub rooms: [Room; 2],
     pub update: Option<Update>,
@@ -80,8 +82,9 @@ pub enum Wish {
     Update,
     /// Have the laptop ask whether we may press keys.
     AskForAccess,
-    /// All pages as they should be, and buttons to keep as "Your earlier buttons".
+    /// All pages as they should be, and those to keep as the person's own.
     Pages(Vec<Value>, Option<Vec<Value>>),
+    Theme(String),
 }
 
 pub fn write_line<T: Serialize>(to: &mut impl Write, message: &T) -> std::io::Result<()> {
@@ -179,6 +182,7 @@ impl WindowProcess {
             Wish::Remove(id) => self.deck.approve(&id, false),
             Wish::LookAgain => self.deck.look_again(),
             Wish::Pages(pages, earlier) => self.deck.change_pages(&pages, earlier),
+            Wish::Theme(theme) => self.deck.change_theme(&theme),
             Wish::Update => self.updates.install(),
             Wish::AskForAccess => host::ask_for_access(),
             Wish::StartByItself(on) => {
