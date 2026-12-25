@@ -1,48 +1,117 @@
-//! Answering Claude Code from the phone.
+//! Answering coding agents from the phone.
 //!
-//! When Claude Code wants a permission or has a question, it can also ask an address on this laptop: a
-//! "PermissionRequest" hook in its settings. It shows the same question on the laptop meanwhile, and
-//! whoever answers first is heard. With Sidelap closed nobody picks up, and all is as it was.
+//! When Claude Code or Codex wants a permission, it can also ask an address on this laptop: a
+//! "PermissionRequest" hook in its settings. Claude Code shows the same question on the laptop meanwhile,
+//! and whoever answers first is heard. Codex shows its own only after ours, so there a phone has a minute.
+//! With Sidelap closed nobody picks up, and all is as it was.
+//!
+//! Others have no hook for this. Cursor's and Copilot's run before every command, also where nobody would be asked.
 
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
 const EVENT: &str = "PermissionRequest";
-/// How long a question can wait for a phone, in seconds. The laptop can answer it all that time.
+/// How long Claude Code waits for a phone, in seconds. The laptop can answer all that time.
 const PATIENCE: u64 = 12 * 60 * 60;
+/// How long we keep a question of Codex. Whoever sits at the laptop has to wait for that.
+pub const CODEX_WAITS: Duration = Duration::from_secs(60);
 /// Anything longer can't be read on a phone, and nobody should say yes to what they can't read.
 const LONGEST: usize = 40_000;
 
 const NO: &str = "The person said no on their phone. Don't try to do it another way. Ask them how to go on.";
 const NOT_YET: &str = "The person wants to keep planning. Ask them what to change.";
 
-// ------------------------------------------------------- Claude Code's settings
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agent {
+    Claude,
+    Codex,
+}
 
-pub struct Settings {
+impl Agent {
+    pub fn name(self) -> &'static str {
+        if self == Self::Claude { "Claude Code" } else { "Codex" }
+    }
+
+    /// Where it finds us. It only exists on the laptop itself.
+    pub fn path(self) -> &'static str {
+        if self == Self::Claude { "/claude" } else { "/codex" }
+    }
+}
+
+// ---------------------------------------------------------- the agents' settings
+
+/// All agents on this laptop that can ask us.
+pub struct Agents(Vec<Settings>);
+
+impl Agents {
+    pub fn usual(port: u16) -> Self {
+        let home = std::env::home_dir().unwrap_or_default();
+        let file = |variable: &str, folder: &str, name: &str| {
+            std::env::var_os(variable).map_or_else(|| home.join(folder), PathBuf::from).join(name)
+        };
+        Self(vec![
+            Settings::new(Agent::Claude, file("CLAUDE_CONFIG_DIR", ".claude", "settings.json"), port),
+            Settings::new(Agent::Codex, file("CODEX_HOME", ".codex", "hooks.json"), port),
+        ])
+    }
+
+    /// None if this laptop has no such agent.
+    pub fn is_on(&self) -> Option<bool> {
+        self.0.iter().filter_map(Settings::is_on).reduce(|one, other| one || other)
+    }
+
+    /// One that can't be changed doesn't keep the others from it.
+    pub fn set(&self, on: bool) -> Result<(), String> {
+        let here = self.0.iter().filter(|agent| agent.is_on().is_some());
+        let problems: Vec<String> = here.filter_map(|agent| agent.set(on).err()).collect();
+        if problems.is_empty() { Ok(()) } else { Err(problems.join(" ")) }
+    }
+
+    /// An agent that came to the laptop after the switch was turned on asks us as well.
+    pub fn keep_up(&self) -> Result<(), String> {
+        if self.is_on() == Some(true) { self.set(true) } else { Ok(()) }
+    }
+}
+
+struct Settings {
+    agent: Agent,
     file: PathBuf,
-    /// Where Claude Code finds us. It only exists on the laptop itself.
     address: String,
     /// When the file was last changed, and whether we were in it.
     seen: Mutex<Option<(Option<SystemTime>, bool)>>,
 }
 
 impl Settings {
-    pub fn usual(port: u16) -> Self {
-        let home = std::env::home_dir().unwrap_or_default();
-        let folder = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
-        Self::new(folder.join("settings.json"), port)
+    fn new(agent: Agent, file: PathBuf, port: u16) -> Self {
+        Self { agent, file, address: format!("http://127.0.0.1:{port}{}", agent.path()), seen: Mutex::default() }
     }
 
-    fn new(file: PathBuf, port: u16) -> Self {
-        Self { file, address: format!("http://127.0.0.1:{port}/claude"), seen: Mutex::default() }
+    /// What it has to know to ask us.
+    fn hook(&self) -> Value {
+        if self.agent == Agent::Claude {
+            return json!({"type": "http", "url": self.address, "timeout": PATIENCE});
+        }
+        // Codex can only start programs, in whichever shell the person uses. If we are closed, that is no failure.
+        let ask = format!("-q -s --noproxy 127.0.0.1 -H Content-Type:application/json --data-binary @- {}", self.address);
+        let command = match cfg!(windows) {
+            true => format!("cmd.exe /d /c \"curl.exe {ask} & exit 0\""),
+            false => format!("curl {ask} || true"),
+        };
+        json!({"type": "command", "command": command, "timeout": CODEX_WAITS.as_secs() + 15, "statusMessage": "Asking your phone or tablet first"})
     }
 
-    /// None if this laptop has no Claude Code.
-    pub fn is_on(&self) -> Option<bool> {
+    /// The file as people know it.
+    fn name(&self) -> String {
+        let file = self.file.file_name().unwrap_or_default().to_string_lossy();
+        format!("{}'s {file}", self.agent.name())
+    }
+
+    /// None if this laptop doesn't have it.
+    fn is_on(&self) -> Option<bool> {
         if !self.file.parent()?.is_dir() {
             return None;
         }
@@ -61,16 +130,19 @@ impl Settings {
     fn read(&self) -> Result<Value, String> {
         let text = match fs::read_to_string(&self.file) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            text => text.map_err(|error| format!("Couldn't read Claude Code's settings: {error}"))?,
+            text => text.map_err(|error| format!("Couldn't read {}: {error}", self.name()))?,
         };
         let text = text.trim_start_matches('\u{feff}').trim();
         let settings = if text.is_empty() { Ok(json!({})) } else { serde_json::from_str(text) };
         let settings: Option<Value> = settings.ok().filter(Value::is_object);
-        settings.ok_or_else(|| "Claude Code's settings.json has a mistake in it, so it was left alone.".into())
+        settings.ok_or_else(|| format!("{} has a mistake in it, so it was left alone.", self.name()))
     }
 
     fn is_ours(&self, hook: &Value) -> bool {
-        hook["url"] == *self.address
+        match self.agent {
+            Agent::Claude => hook["url"] == *self.address,
+            Agent::Codex => hook["command"].as_str().is_some_and(|command| command.contains(&self.address)),
+        }
     }
 
     fn is_in(&self, settings: &Value) -> bool {
@@ -79,13 +151,13 @@ impl Settings {
     }
 
     /// Adds or removes our own entry. Everything else in the file stays as it is.
-    pub fn set(&self, on: bool) -> Result<(), String> {
+    fn set(&self, on: bool) -> Result<(), String> {
         let mut settings = self.read()?;
         if self.is_in(&settings) == on {
             return Ok(());
         }
-        self.change(&mut settings, on).ok_or("Claude Code's settings.json has hooks written in an unknown way, so it was left alone.")?;
-        self.write(&settings).map_err(|error| format!("Couldn't save Claude Code's settings: {error}"))?;
+        self.change(&mut settings, on).ok_or_else(|| format!("{} has hooks written in an unknown way, so it was left alone.", self.name()))?;
+        self.write(&settings).map_err(|error| format!("Couldn't save {}: {error}", self.name()))?;
         *self.seen.lock().unwrap() = None;
         Ok(())
     }
@@ -95,7 +167,7 @@ impl Settings {
         let hooks = settings.entry("hooks").or_insert(json!({})).as_object_mut()?;
         let groups = hooks.entry(EVENT).or_insert(json!([])).as_array_mut()?;
         if on {
-            groups.push(json!({"hooks": [{"type": "http", "url": self.address, "timeout": PATIENCE}]}));
+            groups.push(json!({"hooks": [self.hook()]}));
             return Some(());
         }
         groups.retain_mut(|group| {
@@ -163,6 +235,7 @@ pub fn card(asked: &Value) -> Option<Value> {
     // What this tool is about comes first, and then whatever else it was told, so that nothing goes unseen.
     let (title, main): (String, &[(&str, &str)]) = match tool {
         "Bash" | "PowerShell" | "Monitor" => ("Run this?".into(), &[("command", "code")]),
+        "apply_patch" => ("Make these changes?".into(), &[("command", "code")]),
         "Edit" => ("Change this file?".into(), &[("file_path", "path"), ("old_string", "old"), ("new_string", "new")]),
         "Write" => ("Write this file?".into(), &[("file_path", "path"), ("content", "new")]),
         "Read" => ("Read this file?".into(), &[("file_path", "path")]),
@@ -222,7 +295,13 @@ fn questions(input: &Value) -> Option<Vec<Value>> {
     (!all.is_empty()).then_some(all)
 }
 
-/// What Claude Code gets to hear. None if the answer doesn't fit the question.
+/// The same JSON without a letter that a shell on its way could spoil.
+pub fn in_ascii(json: &Value) -> String {
+    let letter = |unit: u16| if unit < 128 { char::from(unit as u8).to_string() } else { format!("\\u{unit:04x}") };
+    json.to_string().encode_utf16().map(letter).collect()
+}
+
+/// What the agent gets to hear. None if the answer doesn't fit the question.
 pub fn reply(asked: &Value, answer: &Value) -> Option<Value> {
     let (card, input) = (card(asked)?, &asked["tool_input"]);
     let decision = match (card["kind"].as_str()?, answer["yes"].as_bool()) {
@@ -268,10 +347,14 @@ mod tests {
     use super::*;
 
     fn settings(name: &str, text: Option<&str>) -> Settings {
+        settings_of(Agent::Claude, name, text)
+    }
+
+    fn settings_of(agent: Agent, name: &str, text: Option<&str>) -> Settings {
         let folder = std::env::temp_dir().join(format!("sidelap_claude_{}_{name}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
-        let settings = Settings::new(folder.join("settings.json"), 8766);
+        let settings = Settings::new(agent, folder.join("settings.json"), 8766);
         if let Some(text) = text {
             fs::write(&settings.file, text).unwrap();
         }
@@ -328,8 +411,38 @@ mod tests {
             assert_eq!(all.is_on(), Some(false));
             done(all);
         }
-        let nowhere = Settings::new(std::env::temp_dir().join("sidelap_no_such_folder").join("settings.json"), 8766);
+        let nowhere = Settings::new(Agent::Claude, std::env::temp_dir().join("sidelap_no_such_folder").join("settings.json"), 8766);
         assert_eq!(nowhere.is_on(), None);
+    }
+
+    #[test]
+    fn one_switch_for_all_agents() {
+        let theirs = json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "beep"}]}]}});
+        let (claude, codex) = (settings_of(Agent::Claude, "one", None), settings_of(Agent::Codex, "two", Some(&theirs.to_string())));
+        claude.set(true).unwrap();
+        // Codex wasn't there yet when the switch was turned on.
+        let all = Agents(vec![claude, codex, settings_of(Agent::Codex, "broken_too", Some("{half"))]);
+        assert_eq!((all.is_on(), all.0[1].is_on()), (Some(true), Some(false)));
+        assert_eq!(all.keep_up().unwrap_err(), "Codex's settings.json has a mistake in it, so it was left alone.");
+        let hook = all.0[1].read().unwrap()["hooks"][EVENT][0]["hooks"][0].take();
+        assert!(hook["command"].as_str().unwrap().contains(" http://127.0.0.1:8766/codex "), "{hook}");
+        assert_eq!((&hook["type"], &hook["timeout"]), (&json!("command"), &json!(75)));
+        assert!(all.set(false).is_err());
+        assert_eq!((all.is_on(), all.0[1].read().unwrap()), (Some(false), theirs));
+        all.keep_up().unwrap();
+        assert_eq!(all.is_on(), Some(false), "off stays off");
+        assert_eq!(Agents(Vec::new()).is_on(), None);
+        all.0.into_iter().for_each(done);
+    }
+
+    #[test]
+    fn codex_asks_much_the_same() {
+        let patch = asked("apply_patch", json!({"command": "*** Begin Patch\n+hi"}));
+        let shown = card(&patch).unwrap();
+        assert_eq!((&shown["title"], &shown["parts"][0]["kind"]), (&json!("Make these changes?"), &json!("code")));
+        // Anything more than this, and Codex refuses.
+        assert_eq!(reply(&patch, &json!({"yes": true})).unwrap(), json!({"hookSpecificOutput": {"hookEventName": EVENT, "decision": {"behavior": "allow"}}}));
+        assert_eq!(in_ascii(&json!({"a": "né 🎉\n"})), r#"{"a":"n\u00e9 \ud83c\udf89\n"}"#);
     }
 
     #[test]

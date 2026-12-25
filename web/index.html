@@ -270,7 +270,7 @@
   .session.session.others i { background: none; box-shadow: inset 0 0 0 2px var(--busy); }
   .session.working i { background: var(--busy); animation: work 1.8s ease-in-out infinite; }
   @keyframes work { 50% { opacity: .35; } }
-  /* What Claude asks, above the sessions. */
+  /* What coding agents ask, above the sessions. */
   #asks { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 10px; }
   #asks:empty { display: none; }
   .ask { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; padding: 14px 16px 16px; transition: opacity .2s; }
@@ -673,7 +673,7 @@
     <div class="panel glass" id="mixer" aria-label="Volume mixer"><p>Apps appear here while they have sound open.</p></div>
   </section>
 
-  <section id="sessions" role="tabpanel" aria-label="Sessions" hidden><div id="asks" aria-label="Questions from Claude"></div></section>
+  <section id="sessions" role="tabpanel" aria-label="Sessions" hidden><div id="asks" aria-label="Questions from your sessions"></div></section>
 
   <section id="stats" role="tabpanel" aria-label="Stats" hidden>
     <p id="waiting">Reading the laptop's numbers…</p>
@@ -759,7 +759,7 @@ function connect() {
     }
     else if (message.t === 'stats') showStats(message);
     else if (message.t === 'state') showState(message);
-    else if (message.t === 'questions') showQuestions(message.all);
+    else if (message.t === 'questions') { canAnswer = message.on; showQuestions(message.all); }
     else if (message.t === 'done') flash(message.id);
     else if (message.t === 'watch') watchYouTube(message);
     else if (message.t === 'videos') listVideos(message.all);
@@ -1524,9 +1524,10 @@ class Sessions {
   }
 }
 
-// ------------------------------------------------------------ what Claude asks
+// ----------------------------------------------------- what coding agents ask
 const asked = new Map();  // {number: its card}
-let questions = [], settling;
+let questions = [], settling, canAnswer = false, hasAnswered = false;
+try { hasAnswered = !!localStorage.getItem('answered'); } catch {}
 const texts = new ResizeObserver(entries => entries.forEach(({ target }) => readOn(target)));
 const readOn = text => text.classList.toggle('more', text.scrollHeight - text.scrollTop - text.clientHeight > 4);
 
@@ -1552,17 +1553,18 @@ function showQuestions(all) {
   questions = all;
   if (all.length) showTab('sessions', true);
   if (fresh.length && $('sessions').hidden) toast(inShort(fresh[0]), () => openTab('sessions'));
-  $('asking').lastChild.textContent = all.length > 1 ? `Claude has ${all.length} questions` : all.length ? inShort(all[0]) : '';
-  hintQuestions(); countWaiting();
+  $('asking').lastChild.textContent = all.length > 1 ? `${all.length} questions for you` : all.length ? inShort(all[0]) : '';
+  hintQuestions(); countWaiting(); showSessions(state.sessions);
 }
 const hintQuestions = () => $('asking').hidden = !questions.length || !$('sessions').hidden;
 $('asking').onclick = () => openTab('sessions');
 
-function questionCard({ id, kind, name, folder, title, why, parts = [], cut, questions = [] }) {
+function questionCard({ id, agent, kind, name, folder, title, why, parts = [], cut, questions = [] }) {
   const card = make('article', 'ask glass');
   const answer = message => {
     if ($('asks').classList.contains('settling') || !send({ t: 'answer', id, ...message })) return;
     document.activeElement?.blur();
+    hasAnswered = true; try { localStorage.setItem('answered', 1); } catch {}
     card.classList.add('sent');
     setTimeout(() => card.classList.remove('sent'), 4000);  // still here, so it didn't arrive
   };
@@ -1574,7 +1576,7 @@ function questionCard({ id, kind, name, folder, title, why, parts = [], cut, que
     field.onkeydown = event => { if (event.key === 'Enter') enter(); };
     return field;
   };
-  make('small', '', [name, folder !== name && folder].filter(Boolean).join(' · '), card);
+  make('small', '', [name, folder !== name && folder, agent].filter(Boolean).join(' · '), card);
 
   if (kind === 'question') {
     const picks = questions.map(() => ({ of: [], own: '' }));
@@ -1621,6 +1623,7 @@ function questionCard({ id, kind, name, folder, title, why, parts = [], cut, que
   const no = make('button', 'no', kind === 'plan' ? 'Keep planning' : 'Deny', does);
   no.onclick = () => answer({ yes: false, say: own ? own.value : '' });
   if (!cut) make('button', 'yes', kind === 'plan' ? 'Go ahead' : 'Allow', does).onclick = () => answer({ yes: true });
+  if (agent === 'Codex') make('p', '', 'After a minute, Codex asks on the laptop instead.', card);
   return card;
 }
 
@@ -1635,6 +1638,9 @@ function showSessions(all) {
   showTab('sessions', !!all || questions.length > 0);
   countWaiting();
   if (!all) return;
+  // Codex notes nowhere that it waits.
+  all = all.map(session => session.status !== 'waiting' && questions.some(question => question.session === session.id)
+    ? { ...session, status: 'waiting', why: 'Needs your permission' } : session);
   for (const session of all) {
     const was = before?.get(session.id);
     if (!was || was === session.status || !$('sessions').hidden) continue;
@@ -1643,7 +1649,8 @@ function showSessions(all) {
     else if (session.status === 'done' && !session.others) toast(`${session.name}: your turn`);
   }
   if (state.now) before = new Map(all.map(session => [session.id, session.status]));
-  const now = JSON.stringify(all.map(session => [session, session.since && ago(session.since)]));
+  const isNew = canAnswer && !hasAnswered && !questions.length;
+  const now = JSON.stringify([isNew, all.map(session => [session, session.since && ago(session.since)])]);
   if (now === sessionsShown) return;
   sessionsShown = now;
   if (!all.length) {
@@ -1656,7 +1663,7 @@ function showSessions(all) {
     row.classList.add('glass');
     if (session.window) row.onclick = () => send({ t: 'session', id: session.id });
     return row;
-  }));
+  }).concat(isNew ? make('p', '', 'When a session asks something, the question appears here and you can answer it.') : []));
 }
 // The questions stay where they are, with whatever is being typed there.
 function listSessions(rows) {
@@ -1901,12 +1908,12 @@ let lastTab = null;
 try { lastTab = localStorage.getItem('tab'); } catch {}
 if (lastTab === 'sessions') showTab(lastTab, true);  // until the laptop says otherwise
 openTab(tabs.some(tab => tab.dataset.tab === lastTab) ? lastTab : 'deck');
-// Opened from the Home Screen, iPhones make the page shorter than the screen by the height of their status bar.
+// Opened from the Home Screen, iPhones make the page shorter than the screen by the height of their status bar, and
+// don't always say so. There it has the whole screen, unless it shares it with another app or lies under the keyboard.
 function fillScreen() {
-  const upright = innerHeight > innerWidth, whole = upright ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-  const missing = navigator.standalone ? whole - innerHeight : 0;
-  if (missing > 0 && missing < 90) document.body.parentNode.style.setProperty('--screen', `${whole}px`);
-  else document.body.parentNode.style.removeProperty('--screen');
+  const sides = [screen.width, screen.height].sort((a, b) => a - b), [wide, high] = innerHeight > innerWidth ? sides : sides.reverse();
+  const alone = navigator.standalone && Math.abs(innerWidth - wide) < 2 && high - innerHeight < 90;
+  if (alone) themeOf.style.setProperty('--screen', `${high}px`); else themeOf.style.removeProperty('--screen');
 }
 addEventListener('resize', fillScreen); fillScreen();
 // The iPhone keyboard covers the page instead of resizing it. Shrink to what is still visible.

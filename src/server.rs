@@ -31,6 +31,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
+use crate::answers::Agent;
 use crate::buttons::{self, Action};
 use crate::journal::log;
 use crate::link::{NetworkRow, Room, Snapshot};
@@ -76,8 +77,8 @@ pub struct Deck {
     films: Worker,
     /// Where coding tools keep their notes.
     coding: Arc<Places>,
-    /// Whether Claude Code asks us too.
-    claude: answers::Settings,
+    /// The coding agents that can ask us.
+    agents: answers::Agents,
     now: Mutex<Now>,
     /// A second tap on Call waits for the first to finish.
     call_turn: tokio::sync::Mutex<()>,
@@ -91,7 +92,7 @@ pub struct Deck {
 
 struct Now {
     phones: HashMap<u64, Phone>,
-    /// What Claude Code asked and nobody has answered yet, the newest last.
+    /// What coding agents asked and nobody has answered yet, the newest last.
     questions: Vec<Question>,
     /// What phones were last told.
     state: Value,
@@ -120,8 +121,8 @@ struct Now {
     firewall: Option<(Instant, bool)>,
     /// Why the deck can't run at all.
     problem: Option<String>,
-    /// Why Claude Code's settings could not be changed.
-    claude_problem: Option<String>,
+    /// Why the settings of an agent could not be changed.
+    agents_problem: Option<String>,
 }
 
 struct Phone {
@@ -132,7 +133,8 @@ struct Phone {
 
 struct Question {
     id: u64,
-    /// As Claude Code asked it.
+    agent: Agent,
+    /// As the agent asked it.
     asked: Value,
     /// As phones show it.
     card: Value,
@@ -196,7 +198,7 @@ impl Deck {
             meter: Worker::start("meter", pc::prepare_thread),
             films: Worker::start("films", pc::prepare_thread),
             coding: Arc::new(Places::usual()),
-            claude: answers::Settings::usual(port),
+            agents: answers::Agents::usual(port),
             now: Mutex::new(Now {
                 phones: HashMap::new(),
                 questions: Vec::new(),
@@ -218,7 +220,7 @@ impl Deck {
                 blocked: false,
                 firewall: None,
                 problem: None,
-                claude_problem: None,
+                agents_problem: None,
             }),
             call_turn: Default::default(),
             sites: Default::default(),
@@ -431,49 +433,76 @@ impl Deck {
         }
     }
 
-    // ---------------------------------------------------------------- Claude Code
+    // -------------------------------------------------------------- coding agents
 
-    pub fn answer_claude(&self, on: bool) {
-        let done = self.claude.set(on);
+    pub fn answer_agents(&self, on: bool) {
+        let done = self.agents.set(on);
         log(match &done {
-            Ok(()) if on => "Claude Code asks phones too from now on",
-            Ok(()) => "Claude Code no longer asks phones",
+            Ok(()) if on => "coding agents ask phones too from now on",
+            Ok(()) => "coding agents no longer ask phones",
             Err(problem) => problem,
         });
-        self.now().claude_problem = done.err();
+        self.now().agents_problem = done.err();
+        self.broadcast(&self.questions_message(), false);
     }
 
     fn questions_message(&self) -> Value {
-        json!({"t": "questions", "all": self.now().questions.iter().map(|question| &question.card).collect::<Vec<_>>()})
+        json!({"t": "questions", "on": self.agents.is_on() == Some(true), "all": self.now().questions.iter().map(|question| &question.card).collect::<Vec<_>>()})
     }
 
-    /// Shows a question on every phone until one of them answers. It also ends when Claude Code hangs up,
-    /// which it does the moment someone answers on the laptop.
-    async fn ask(self: Arc<Self>, asked: Value) -> Option<Value> {
+    /// Shows a question on every phone until one of them answers. It also ends when the agent hangs up,
+    /// which Claude Code does the moment someone answers on the laptop.
+    async fn ask(self: Arc<Self>, agent: Agent, asked: Value) -> Option<Value> {
         let mut card = answers::card(&asked)?;
         let text = |name: &str| asked[name].as_str().unwrap_or_default().to_string();
         let (session, folder, coding) = (text("session_id"), text("cwd"), self.coding.clone());
         let who = {
             let session = session.clone();
-            self.laptop.run(move || Ok(coding.who_asks(&session, &folder))).await.ok()??
+            self.laptop.run(move || Ok(coding.who_asks(agent, &session, &folder))).await.ok()??
         };
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         card["id"] = json!(id);
         for part in ["session", "name", "folder"] {
             card[part] = who[part].clone();
         }
+        card["agent"] = json!(agent.name());
         let (answer, answered) = oneshot::channel();
-        self.now().questions.push(Question { id, asked, card, answer });
+        self.now().questions.push(Question { id, agent, asked, card, answer });
         let _ends = Ends { deck: self.clone(), id };
         self.broadcast(&self.questions_message(), false);
         tokio::select! {
             answer = answered => answer.ok(),
-            () = self.nobody_is_there(session) => None,
+            () = self.waits_in_vain(agent, session) => None,
         }
     }
 
-    /// Something that runs by itself asks nobody on the laptop. Without a phone it must not be held up.
-    async fn nobody_is_there(&self, session: String) {
+    /// Comes back once there is no point in waiting for a phone.
+    async fn waits_in_vain(&self, agent: Agent, session: String) {
+        if agent == Agent::Codex {
+            // It asks on the laptop only after us.
+            let late = Instant::now() + answers::CODEX_WAITS;
+            let nobody = || self.now().phones.is_empty();
+            let works = || {
+                let now = self.now();
+                let mut sessions = now.state["sessions"].as_array().into_iter().flatten();
+                sessions.any(|known| known["id"] == *session && known["status"] == "working")
+            };
+            let (mut gone, mut worked) = (nobody(), false);
+            while !gone && Instant::now() < late {
+                // Stopped on the laptop, it doesn't hang up.
+                if worked && !works() {
+                    return;
+                }
+                worked = works();
+                sleep(Duration::from_secs(1)).await;
+                if nobody() {
+                    sleep(Duration::from_secs(3)).await; // a phone that opens the page anew is back by then
+                    gone = nobody();
+                }
+            }
+            return;
+        }
+        // Something that runs by itself asks nobody on the laptop. Without a phone it must not be held up.
         sleep(Duration::from_secs(2)).await; // it takes a moment to note that it waits
         loop {
             if self.now().phones.is_empty() {
@@ -502,11 +531,12 @@ impl Deck {
         if question.answer.send(reply).is_err() {
             self.tell(phone, &json!({"t": "note", "text": "That was already answered."}));
         } else {
-            log(match answer["yes"].as_bool() {
-                Some(true) => "Claude Code asked, and a phone said yes",
-                Some(false) => "Claude Code asked, and a phone said no",
-                None => "Claude Code had a question, and a phone answered it",
-            });
+            let said = match answer["yes"].as_bool() {
+                Some(true) => "asked, and a phone said yes",
+                Some(false) => "asked, and a phone said no",
+                None => "had a question, and a phone answered it",
+            };
+            log(format!("{} {said}", question.agent.name()));
         }
         self.broadcast(&self.questions_message(), false);
         Some(())
@@ -577,6 +607,7 @@ impl Deck {
                         own_site = Some(site);
                         self.now().problem = None;
                         log(format!("started on port {}", self.port));
+                        self.now().agents_problem = self.agents.keep_up().err();
                     }
                     Err(error) => {
                         let problem = format!(
@@ -641,8 +672,9 @@ impl Deck {
             rooms: now.rooms,
             own_pages: now.own_pages.clone(),
             theme: now.deck.theme.into(),
-            claude: self.claude.is_on(),
-            claude_problem: now.claude_problem.clone(),
+            // Of use to those who have their sessions on the deck. Once it is on, it can always be turned off.
+            agents: self.agents.is_on().filter(|on| *on || now.deck.shows("sessions")),
+            agents_problem: now.agents_problem.clone(),
         }
     }
 
@@ -1113,7 +1145,8 @@ impl Deck {
     fn router(self: Arc<Self>) -> Router {
         Router::new()
             .route("/", get(front_page))
-            .route("/claude", post(claude_asks))
+            .route(Agent::Claude.path(), post(claude_asks))
+            .route(Agent::Codex.path(), post(codex_asks))
             .route("/{key}/", get(deck_page))
             .route("/{key}/ws", get(connect))
             .route("/{key}/icon.png", get(home_icon))
@@ -1137,15 +1170,23 @@ async fn front_page(State(deck): Shared) -> Response {
     (PAGE_HEADERS, text).into_response()
 }
 
-/// Claude Code on this laptop, before it uses a tool it needs a yes for. Nothing back means that we have no answer.
-async fn claude_asks(State(deck): Shared, ConnectInfo(peer): ConnectInfo<Peer>, asked: HeaderMap, body: Bytes) -> Answer {
+async fn claude_asks(deck: Shared, peer: ConnectInfo<Peer>, asked: HeaderMap, body: Bytes) -> Answer {
+    agent_asks(Agent::Claude, deck, peer, asked, body).await
+}
+
+async fn codex_asks(deck: Shared, peer: ConnectInfo<Peer>, asked: HeaderMap, body: Bytes) -> Answer {
+    agent_asks(Agent::Codex, deck, peer, asked, body).await
+}
+
+/// An agent on this laptop, before it does something it needs a yes for. Nothing back means that we have no answer.
+async fn agent_asks(agent: Agent, State(deck): Shared, ConnectInfo(peer): ConnectInfo<Peer>, asked: HeaderMap, body: Bytes) -> Answer {
     let is_json = asked.get(header::CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
     // Nobody else on the network, and no website that is open on the laptop.
     if !peer.0.is_loopback() || asked.contains_key(header::ORIGIN) || !is_json {
         return Err(not_found());
     }
     let question = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
-    let answer = deck.ask(question).await.map(|answer| answer.to_string()).unwrap_or_default();
+    let answer = deck.ask(agent, question).await.map(|answer| answers::in_ascii(&answer)).unwrap_or_default();
     Ok(([(header::CONTENT_TYPE, "application/json")], answer).into_response())
 }
 
@@ -1484,20 +1525,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn claude_code_waits_for_a_phone() {
+    async fn coding_agents_wait_for_a_phone() {
         let deck = deck(18776);
         let site = Site::open(deck.clone(), Ipv4Addr::LOCALHOST).await.unwrap();
         let question = json!({
             "hook_event_name": "PermissionRequest", "session_id": "none", "cwd": "/home/me/shop",
             "tool_name": "Bash", "tool_input": {"command": "ls"},
         });
-        let send = async |more: &str| {
+        let ask = async |path: &str, more: &str| {
             let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, deck.port)).await.unwrap();
             let text = question.to_string();
-            let request = format!("POST /claude HTTP/1.1\r\nHost: deck\r\nContent-Length: {}\r\n{more}\r\n{text}", text.len());
+            let request = format!("POST {path} HTTP/1.1\r\nHost: deck\r\nContent-Length: {}\r\n{more}\r\n{text}", text.len());
             stream.write_all(request.as_bytes()).await.unwrap();
             stream
         };
+        let send = async |more: &str| ask("/claude", more).await;
         let heard = async |mut stream: TcpStream| {
             let mut answer = vec![0; 4096];
             let length = timeout(Duration::from_secs(9), stream.read(&mut answer)).await.unwrap().unwrap();
@@ -1540,6 +1582,21 @@ mod tests {
         deck.now().phones.clear();
         let answer = heard(send(json).await).await;
         assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("content-length: 0"), "{answer}");
+        // Codex asks on the laptop only after us, so without a phone it goes on at once.
+        assert!(heard(ask("/codex", "").await).await.starts_with("HTTP/1.1 404"));
+        let before = Instant::now();
+        assert!(heard(ask("/codex", json).await).await.contains("content-length: 0"));
+        assert!(before.elapsed() < Duration::from_secs(1));
+        let (out, _told) = mpsc::channel(64);
+        deck.now().phones.insert(8, Phone { out, stats: false, holding: false });
+        let asking = ask("/codex", json).await;
+        until(1).await;
+        let card = deck.now().questions[0].card.clone();
+        assert_eq!(card["agent"], "Codex");
+        let id = card["id"].as_u64().unwrap();
+        deck.answer(8, id, &json!({"yes": false, "say": "né"})).unwrap();
+        let answer = heard(asking).await;
+        assert!(answer.contains(r"on their phone: n\u00e9"), "{answer}");
         site.close().await;
         done(deck);
     }

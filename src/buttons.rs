@@ -77,6 +77,13 @@ pub struct Deck {
     pub theme: &'static str,
 }
 
+impl Deck {
+    /// Whether this card is on one of the pages.
+    pub fn shows(&self, name: &str) -> bool {
+        self.buttons.iter().any(|button| matches!(&button.action, Action::Card(card) if card == name))
+    }
+}
+
 impl Default for Deck {
     fn default() -> Self {
         Self {

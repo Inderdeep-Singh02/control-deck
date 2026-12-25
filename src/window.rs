@@ -613,15 +613,15 @@ impl Window {
                 self.editor = Some((Editor::new(ui.ctx(), self.lively, view), ui.ctx().content_rect().size()));
                 resize(ui.ctx(), editor::WINDOW);
             }
-            if let Some(on) = now.claude {
-                let (colour, about) = match &now.claude_problem {
+            if let Some(on) = now.agents {
+                let (colour, about) = match &now.agents_problem {
                     Some(problem) => (AMBER, problem.as_str()),
-                    None => (MUTED, "What Claude Code asks also shows up on your phone or tablet, with Allow and Deny. This adds a hook to Claude Code's settings."),
+                    None => (MUTED, "What Claude Code and Codex ask also shows up on your phone or tablet. This adds a hook to their settings. Codex wants you to trust it first: type /hooks there."),
                 };
-                let name = |ui: &mut Ui| drop(ui.label("Answer Claude from the deck").on_hover_text(about));
+                let name = |ui: &mut Ui| drop(ui.label("Answer agents from the deck").on_hover_text(about));
                 row(ui, "comment", colour, name, |ui| {
-                    if switch(ui, on, "Answer Claude from the deck") {
-                        wish(Wish::AnswerClaude(!on));
+                    if switch(ui, on, "Answer agents from the deck") {
+                        wish(Wish::AnswerAgents(!on));
                     }
                 });
                 ui.separator();

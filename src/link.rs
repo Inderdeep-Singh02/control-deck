@@ -68,9 +68,9 @@ pub struct Snapshot {
     /// The room the last phone had, upright and sideways.
     pub rooms: [Room; 2],
     pub update: Option<Update>,
-    /// Whether phones can answer Claude Code. None if this laptop doesn't have it.
-    pub claude: Option<bool>,
-    pub claude_problem: Option<String>,
+    /// Whether phones can answer coding agents. None if that is of no use here.
+    pub agents: Option<bool>,
+    pub agents_problem: Option<String>,
     /// How often the person asked for the window while it was open.
     pub called: u32,
 }
@@ -82,7 +82,7 @@ pub enum Wish {
     Remove(String),
     LookAgain,
     StartByItself(bool),
-    AnswerClaude(bool),
+    AnswerAgents(bool),
     Update,
     /// Have the laptop ask whether we may press keys.
     AskForAccess,
@@ -188,7 +188,7 @@ impl WindowProcess {
             Wish::Pages(pages, earlier) => self.deck.change_pages(&pages, earlier),
             Wish::Theme(theme) => self.deck.change_theme(&theme),
             Wish::Update => self.updates.install(),
-            Wish::AnswerClaude(on) => self.deck.answer_claude(on),
+            Wish::AnswerAgents(on) => self.deck.answer_agents(on),
             Wish::AskForAccess => host::ask_for_access(),
             Wish::StartByItself(on) => {
                 if let Err(error) = autostart::set(on) {

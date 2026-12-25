@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use crate::answers::Agent;
 use crate::open_apps;
 
 /// Codex says nothing about closed sessions, so they disappear after this long.
@@ -83,7 +84,11 @@ impl Places {
     }
 
     /// What a session is called and where it works, for a question it asks. None for the helpers nobody sits at.
-    pub fn who_asks(&self, session: &str, folder_path: &str) -> Option<Value> {
+    pub fn who_asks(&self, agent: Agent, session: &str, folder_path: &str) -> Option<Value> {
+        if agent == Agent::Codex {
+            let folder = folder(&json!({"cwd": folder_path}));
+            return Some(json!({"session": session, "name": folder, "folder": folder}));
+        }
         let note = self.note(session).unwrap_or_else(|| json!({"cwd": folder_path}));
         if is_helper(&note) {
             return None;
