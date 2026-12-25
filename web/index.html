@@ -315,12 +315,15 @@
   .ask .words.more { -webkit-mask: linear-gradient(#000 calc(100% - 40px), #0003); mask: linear-gradient(#000 calc(100% - 40px), #0003); }
   #sessions .words p { font-size: inherit; color: inherit; white-space: pre-line; }
   #sessions .words .item { padding-left: calc(18px + var(--deep, 0) * 9px); text-indent: -14px; }
+  .words .item i { display: inline-block; min-width: 14px; text-indent: 0; font-style: normal; }
   .words code { padding: 1px 5px; border-radius: 5px; background: rgb(var(--tint) / 12%); font: .88em ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; }
   .ask .words pre { max-height: none; overflow-x: auto; white-space: pre; }
   .words .table { overflow-x: auto; scrollbar-width: none; }
   .words table { border-collapse: collapse; font-size: 13.500px; line-height: 1.35; }
   .words td { min-width: 60px; padding: 6px 14px 6px 0; vertical-align: top; overflow-wrap: normal; border-bottom: 1px solid rgb(var(--tint) / 14%); }
   .words tr:first-child td { font-weight: 600; }
+  #sessions .ask .recap { margin-top: 3px; padding-top: 14px; border-top: 1px solid rgb(var(--tint) / 14%); }
+  .ask .recap + h2 { margin-top: 0; }
   .ask .picks { display: flex; flex-wrap: wrap; gap: 8px; }
   .ask .picks button { flex: 1 1 auto; }
   .ask .write { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
@@ -1695,7 +1698,8 @@ function prose(text, inside) {
     else if (head) { words(head[1], make('b', '', '', make('p', '', '', inside))); block = null; }
     else if (item) {
       block = make('p', 'item', '', inside); block.style.setProperty('--deep', Math.min(item[1].length, 6));
-      words(`${/\d/.test(item[2]) ? item[2] : '•'} ${item[3]}`, block);
+      make('i', '', /\d/.test(item[2]) ? item[2] : '•', block);
+      words(item[3], block);
     } else {
       if (block?.tagName !== 'P') block = make('p', '', '', inside); else block.append('\n');
       words(line.trim(), block);
@@ -1760,10 +1764,12 @@ class SessionCard {
     if (now === this.wordsShown) return;
     this.wordsShown = now;
     this.said.replaceChildren();
-    const { text, more, ask, buttons = [] } = this.words || {};
+    const { text, more, recap, ask, buttons = [] } = this.words || {};
     if (text) prose(text, longText(make('div', 'words', '', this.said)));
     if (more) make('p', '', 'The rest is on the laptop.', this.said);
     if (this.answer.hidden) return;
+    // The Claude app shows these together in a box, and no box without a question.
+    if (ask && recap) make('p', 'recap', recap, this.said);
     if (ask) make('h2', '', ask, this.said);
     if (!buttons.length) return;
     const list = make('div', 'picks', '', this.said);

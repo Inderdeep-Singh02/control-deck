@@ -304,7 +304,10 @@ fn last_words(log: &str) -> Value {
     let buttons = closing["actions"].as_array().into_iter().flatten().filter(|button| button["action"].is_null());
     let buttons: Vec<&str> = buttons.filter_map(|button| button["label"].as_str()).collect();
     let short: String = text.chars().take(LONGEST).collect();
-    json!({"text": short, "more": short.len() < text.len(), "ask": closing["ask"].as_str(), "buttons": buttons})
+    json!({
+        "text": short, "more": short.len() < text.len(),
+        "recap": closing["recap"].as_str(), "ask": closing["ask"].as_str(), "buttons": buttons,
+    })
 }
 
 fn status(note: &Value) -> &'static str {
@@ -485,11 +488,11 @@ mod tests {
             line("assistant", json!([{"type": "thinking", "thinking": "hm"}])), line("assistant", text(" It works. ")), line("assistant", text("Try it")),
             json!({"type": "assistant", "isSidechain": true, "message": {"content": text("A helper")}}).to_string(), json!({"type": "summary"}).to_string(),
         ]].concat().join("\n");
-        assert_eq!(last_words(&log), json!({"text": "It works.\n\nTry it", "more": false, "ask": "Publish it?", "buttons": ["Publish", "Not now"]}));
+        assert_eq!(last_words(&log), json!({"text": "It works.\n\nTry it", "more": false, "recap": "Done.", "ask": "Publish it?", "buttons": ["Publish", "Not now"]}));
         // The question belongs to the turn it was asked in.
         let log = format!("half a line}}\n{log}\n{}\n{}", line("user", json!("Publish")), line("assistant", text("It's out")));
-        assert_eq!(last_words(&log), json!({"text": "It's out", "more": false, "ask": null, "buttons": []}));
-        assert_eq!(last_words(""), json!({"text": "", "more": false, "ask": null, "buttons": []}));
+        assert_eq!(last_words(&log), json!({"text": "It's out", "more": false, "recap": null, "ask": null, "buttons": []}));
+        assert_eq!(last_words(""), json!({"text": "", "more": false, "recap": null, "ask": null, "buttons": []}));
         assert_eq!(last_words(&line("assistant", text(&"é".repeat(LONGEST + 1))))["more"], true);
     }
 

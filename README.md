@@ -108,7 +108,7 @@ one card, and those that wait for you come first. The number on the tab says how
 
 - **It asks something:** the question, to answer right there. If several sessions ask, one is open and the others show their
   question in short. Answer one and the next opens.
-- **Your turn:** what Claude said last, the question it ended with and its buttons, and a field for your reply.
+- **Your turn:** what Claude said last, its summary and question with their buttons, and a field for your reply.
 - **Open on the laptop** shows the session there: in the Claude app the session itself, otherwise its terminal.
 
 | It says | What that means |
