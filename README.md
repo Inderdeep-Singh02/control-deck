@@ -5,7 +5,7 @@
 Your phone or tablet as a control panel for your laptop. Skip a song, bring an app forward, mute the mic, or see which
 coding session is waiting for you.
 
-![The Sidelap window on the laptop, with the Deck and Sound pages on two phones](docs/hero.webp)
+![The Sidelap window on the laptop, with two pages of the deck on two phones](docs/hero.webp)
 
 - **Nothing to install on the phone.** Scan a code and the deck opens in the browser. Any iPhone, iPad or Android works.
 - **Ready in one click:** pick a layout for everyday use, music, calls, office work or coding, or make your own.
