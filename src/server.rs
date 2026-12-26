@@ -1656,9 +1656,20 @@ mod tests {
         let mut stream = connecting.await.ok()?.ok()?;
         let request = format!("GET {path} HTTP/1.1\r\nHost: deck\r\n{more}\r\n");
         stream.write_all(request.as_bytes()).await.ok()?;
-        let mut answer = vec![0; 4096];
-        let length = timeout(Duration::from_secs(5), stream.read(&mut answer)).await.ok()?.ok()?;
-        Some((stream, String::from_utf8_lossy(&answer[..length]).into_owned()))
+        let (mut answer, mut part) = (String::new(), vec![0; 4096]);
+        loop {
+            let length = timeout(Duration::from_secs(5), stream.read(&mut part)).await.ok()?.ok()?;
+            answer.push_str(&String::from_utf8_lossy(&part[..length]));
+            // What it sends may come in several parts.
+            let missing = answer.split_once("\r\n\r\n").is_none_or(|(head, body)| {
+                let head = head.to_lowercase();
+                let size = head.lines().find_map(|line| line.strip_prefix("content-length: ")?.parse().ok());
+                body.len() < size.unwrap_or(0)
+            });
+            if length == 0 || !missing {
+                return Some((stream, answer));
+            }
+        }
     }
 
     const SOCKET: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\

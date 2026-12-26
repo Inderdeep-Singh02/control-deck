@@ -536,6 +536,7 @@ impl Editor {
             View::Themes => "Theme",
             View::Edit if self.adding && self.picking => "Apps for this page",
             View::Edit if self.adding => "Add to this page",
+            View::Edit if ui.available_width() < 440.0 => "Edit", // next to four buttons
             View::Edit => "Edit layout",
         };
         let (mut undo, mut gallery) = (false, false);
