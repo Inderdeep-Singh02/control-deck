@@ -13,7 +13,8 @@ use qrcodegen::{QrCode, QrCodeEcc};
 
 use crate::editor::{self, Editor, View};
 use crate::link::{NetworkRow, Snapshot, Wish, write_line};
-use crate::update::{PAGE, Update};
+use crate::update::{Update, VERSION};
+use crate::versions::Versions;
 use crate::{firewall, host, symbols, themes};
 
 const BACK: Color32 = Color32::from_rgb(14, 16, 19);
@@ -82,7 +83,7 @@ pub fn quiet(ui: &mut Ui, text: impl Into<String>, colour: Color32) {
 
 /// One line of the settings list: a symbol, a name, and what can be done about it.
 fn row(ui: &mut Ui, symbol: &str, colour: Color32, name: impl FnOnce(&mut Ui), act: impl FnOnce(&mut Ui)) {
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), Layout::right_to_left(Align::Center), |ui| {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), Layout::right_to_left(Align::Center), |ui| {
         act(ui);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let (spot, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
@@ -345,10 +346,12 @@ struct Window {
     pair: Pair,
     /// While the person is changing the layout, with the size the window had before.
     editor: Option<(Editor, Vec2)>,
+    versions: Option<Versions>,
     /// What the window says, and since when, so a change can fade in.
     title: (String, f64),
     // As tall as they were in the last frame, to centre one and leave room for the other.
     stage_height: f32,
+    squares_height: f32,
     list_height: f32,
     lively: bool,
     /// Compared with the deck's own count to learn when to come forward.
@@ -427,7 +430,11 @@ impl Window {
         // With a long list below, the code needs the space more than the squares do.
         let spare = (room - AROUND_CODE - 140.0).min(84.0);
         let small = if spare < 40.0 { 0.0 } else { spare };
-        let height = lerp(118.0..=small, open);
+        // The words and the button come first.
+        let left = room - (self.stage_height - self.squares_height) - 10.0;
+        let large = if left < 40.0 { 0.0 } else { left.min(118.0) };
+        let height = lerp(large..=small, open);
+        self.squares_height = height;
         let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let moving = self.pair.step(mood, time, passed, self.lively);
         self.pair.paint(ui.painter(), space, mood, time, awake);
@@ -596,7 +603,7 @@ impl Window {
         ui.separator();
     }
 
-    fn update(&self, ui: &mut Ui, update: &Update) {
+    fn update(&mut self, ui: &mut Ui, update: &Update, in_call: bool) {
         let (colour, text) = match update {
             Update::Ready(version) => (BLUE_HOVER, format!("Version {version} is out")),
             Update::Coming(_) => (BLUE_HOVER, "Updating".into()),
@@ -610,15 +617,20 @@ impl Window {
         };
         row(ui, "download", colour, name, |ui| match update {
             Update::Ready(_) => {
-                if text_button(ui, "Update", BLUE_HOVER, "Update Sidelap".into()).clicked() {
-                    wish(Wish::Update);
+                if !in_call {
+                    if text_button(ui, "Update", BLUE_HOVER, "Update Sidelap".into()).clicked() {
+                        wish(Wish::Update);
+                    }
+                    ui.add_space(8.0);
+                }
+                if text_button(ui, "What's new", BLUE_HOVER, "What's new".into()).clicked() {
+                    self.versions = Some(Versions::default());
                 }
             }
             Update::Coming(percent) => quiet(ui, format!("{percent}%"), MUTED),
             Update::Failed(_) => {
-                let button = text_button(ui, "Download", BLUE_HOVER, "Download it by hand".into());
-                if button.on_hover_text("Opens the download page").clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(PAGE));
+                if text_button(ui, "Details", BLUE_HOVER, "Why it couldn't update".into()).clicked() {
+                    self.versions = Some(Versions::default());
                 }
             }
         });
@@ -631,8 +643,8 @@ impl Window {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::new(1.0, EDGE);
-            if let Some(update) = &now.update {
-                self.update(ui, update);
+            if let Some(update) = &now.known.update {
+                self.update(ui, update, now.in_call);
             }
             self.networks(ui, now, moment);
             let mut view = None;
@@ -667,6 +679,14 @@ impl Window {
                     wish(Wish::StartByItself(!now.starts_by_itself));
                 }
             });
+            if now.known.update.is_none() {
+                ui.separator();
+                row(ui, "refresh", MUTED, |ui| drop(ui.label(format!("Version {VERSION}"))), |ui| {
+                    if text_button(ui, "Check for updates", BLUE_HOVER, "Check for updates".into()).clicked() {
+                        self.versions = Some(Versions::check());
+                    }
+                });
+            }
         });
     }
 }
@@ -697,6 +717,13 @@ impl eframe::App for Window {
             }
             return;
         }
+        if let Some(versions) = &mut self.versions {
+            if !panel.show(ui, |ui| versions.show(ui, &now)).inner {
+                self.versions = None;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         panel.show(ui, |ui| {
             let (all, before) = (ui.max_rect(), (self.stage_height, self.list_height));
             let line = all.bottom() - self.list_height;
@@ -722,8 +749,8 @@ pub fn run(title: &str, icon: &[u8]) {
     let now: Arc<Mutex<Snapshot>> = Arc::new(Mutex::new(first));
     let viewport = egui::ViewportBuilder::default()
         .with_title(title)
-        .with_inner_size([380.0, 600.0])
-        .with_min_inner_size([340.0, 580.0])
+        .with_inner_size([380.0, 620.0])
+        .with_min_inner_size([340.0, 600.0])
         .with_maximize_button(false)
         .with_icon(eframe::icon_data::from_png_bytes(icon).expect("bad embedded icon"));
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
@@ -752,8 +779,10 @@ pub fn run(title: &str, icon: &[u8]) {
             copied: None,
             pair: Pair::default(),
             editor: None,
+            versions: None,
             title: Default::default(),
             stage_height: 0.0,
+            squares_height: 0.0,
             list_height: 0.0,
             lively: host::animations_on(),
             called: None,

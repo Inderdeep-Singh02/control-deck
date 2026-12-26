@@ -26,6 +26,7 @@ cargo build --release
 | &nbsp;&nbsp;`open_apps.rs` | Which apps are open, and bringing one to the front |
 | &nbsp;&nbsp;`on_mac/private.rs`, `on_mac/layout.rs` | What Apple has no official way for; where letters are on the keyboard |
 | `src/update.rs`, `src/news.rs` | Looking for a new version and putting it in place; checking its signature |
+| `src/versions.rs` | The window's page about versions |
 | `web/index.html`, `web/icons.json` | The phone's page and the icons, built into the program |
 
 `--port` and `--home <folder>` run a second copy for testing, with its own `deck.json` and `data`.
@@ -44,7 +45,8 @@ make it. From Windows, `cargo check --target aarch64-apple-darwin --all-targets`
 powershell -ExecutionPolicy Bypass -File publish.ps1 0.2.0
 ```
 
-First say what is new in `docs/whats-new.md`, which becomes the text on the download page.
+First say what is new in `docs/whats-new.md`. It becomes the text on the download page, and its list is what people see
+under **What's new** in the app's window. Write each point as `- **Title:** text`.
 
 This tests the app, marks the version in git and sends it to GitHub, which builds the Windows app and puts it on the
 download page. The script then signs it and announces the version in `update.txt`, which is what every Sidelap reads.

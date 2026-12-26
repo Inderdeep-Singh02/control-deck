@@ -14,9 +14,9 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::host;
 use crate::journal::log;
-use crate::news::{Download, KEY, News, hex};
+use crate::news::{Download, KEY, LONGEST as LONGEST_NEWS, News, hex};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const NEWS: &str = "https://raw.githubusercontent.com/Inderdeep-Singh02/sidelap/main/update.txt";
 /// Where people can download it by hand.
 pub const PAGE: &str = "https://github.com/Inderdeep-Singh02/sidelap/releases";
@@ -28,6 +28,8 @@ const FIRST: Duration = Duration::from_secs(20);
 const LONGEST: Duration = Duration::from_secs(30 * 60);
 /// Opening the window over and over doesn't ask over and over.
 const REST: Duration = Duration::from_secs(10);
+/// What is new in this version.
+pub const NOTES: &str = include_str!("../docs/whats-new.md");
 
 /// A download that brings nothing for this long won't go on.
 const STANDS_STILL: Duration = Duration::from_secs(60);
@@ -42,11 +44,45 @@ pub enum Update {
     Failed(String),
 }
 
+/// What came of looking for a newer version the last time.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+pub enum Look {
+    #[default]
+    NotYet,
+    Now,
+    Done,
+    Failed,
+}
+
+/// Everything the window should know about versions.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+pub struct Known {
+    pub look: Look,
+    pub update: Option<Update>,
+    /// The newer version and what is new in it.
+    pub newer: Option<(String, String)>,
+}
+
+/// Who wants it to look, from the most patient to the least.
+#[derive(Clone, Copy, Default, PartialEq, PartialOrd)]
+enum Asked {
+    #[default]
+    Nobody,
+    ByOpening,
+    ByHand,
+}
+
+#[derive(Default)]
+struct Found {
+    look: Look,
+    update: Option<Update>,
+    news: Option<News>,
+}
+
 pub struct Updates {
     data: PathBuf,
-    found: Mutex<(Option<Update>, Option<News>)>,
-    /// Whether somebody wants to know now.
-    asked: Mutex<bool>,
+    found: Mutex<Found>,
+    asked: Mutex<Asked>,
     asking: Condvar,
 }
 
@@ -56,17 +92,19 @@ impl Updates {
         let me = Arc::new(Self { data: home.join("data"), found: Default::default(), asked: Default::default(), asking: Default::default() });
         let watching = me.clone();
         std::thread::spawn(move || {
-            watching.wait(FIRST);
+            let mut by_hand = watching.wait(FIRST, Asked::ByOpening);
             let (mut last_trouble, mut next_try) = (String::new(), FIRST);
             loop {
                 let mut pause = AGAIN;
-                if wanted() {
+                if by_hand || wanted() {
+                    watching.found.lock().unwrap().look = Look::Now;
                     match look() {
                         Ok(news) => {
-                            watching.heard(news, &tell);
+                            watching.heard(news, by_hand, &tell);
                             next_try = FIRST;
                         }
                         Err(error) => {
+                            watching.found.lock().unwrap().look = Look::Failed;
                             if error != last_trouble {
                                 log(format!("could not look for updates: {error}"));
                                 last_trouble = error;
@@ -76,8 +114,7 @@ impl Updates {
                         }
                     }
                 }
-                std::thread::sleep(REST);
-                watching.wait(pause - REST);
+                by_hand = watching.wait(REST, Asked::ByHand) || watching.wait(pause - REST, Asked::ByOpening);
             }
         });
         me
@@ -85,46 +122,74 @@ impl Updates {
 
     /// For when the window opens: it should know about a version that came out a minute ago.
     pub fn look_now(&self) {
-        *self.asked.lock().unwrap() = true;
+        self.ask(Asked::ByOpening);
+    }
+
+    /// For when somebody asks for it. Looks even if it isn't supposed to do so by itself.
+    pub fn check(&self) {
+        let mut found = self.found.lock().unwrap();
+        // If it is looking already, that answers it.
+        if found.look != Look::Now {
+            found.look = Look::Now;
+            drop(found);
+            self.ask(Asked::ByHand);
+        }
+    }
+
+    fn ask(&self, who: Asked) {
+        let mut asked = self.asked.lock().unwrap();
+        if who > *asked {
+            *asked = who;
+        }
         self.asking.notify_one();
     }
 
-    /// Ends early if somebody asks, or already has.
-    fn wait(&self, pause: Duration) {
+    /// Ends early if somebody who can't wait asks, or already has. Returns whether that was by hand.
+    fn wait(&self, pause: Duration, for_whom: Asked) -> bool {
         let asked = self.asked.lock().unwrap();
-        *self.asking.wait_timeout_while(asked, pause, |asked| !*asked).unwrap().0 = false;
+        let (mut asked, _) = self.asking.wait_timeout_while(asked, pause, |asked| *asked < for_whom).unwrap();
+        let by_hand = *asked == Asked::ByHand;
+        if *asked >= for_whom {
+            *asked = Asked::Nobody;
+        }
+        by_hand
     }
 
-    fn heard(&self, news: News, tell: impl Fn(&str)) {
+    /// Whoever asked by hand is looking at the answer, so a message would be too much.
+    fn heard(&self, news: News, by_hand: bool, tell: impl Fn(&str)) {
         let mut found = self.found.lock().unwrap();
-        if !news.is_newer_than(VERSION) || news.file().is_none() || matches!(found.0, Some(Update::Coming(_))) {
+        found.look = Look::Done;
+        if !news.is_newer_than(VERSION) || news.file().is_none() || matches!(found.update, Some(Update::Coming(_))) {
             return;
         }
         let version = news.version.clone();
-        *found = (Some(Update::Ready(version.clone())), Some(news));
+        (found.update, found.news) = (Some(Update::Ready(version.clone())), Some(news));
         drop(found);
         let told = self.data.join("told-about-update");
         if std::fs::read_to_string(&told).unwrap_or_default() != version {
             log(format!("version {version} is out"));
-            tell(&format!("Version {version} is out"));
+            if !by_hand {
+                tell(&format!("Version {version} is out"));
+            }
             let _ = std::fs::write(told, version);
         }
     }
 
-    pub fn state(&self) -> Option<Update> {
-        self.found.lock().unwrap().0.clone()
+    pub fn known(&self) -> Known {
+        let found = self.found.lock().unwrap();
+        let newer = found.news.as_ref().map(|news| (news.version.clone(), news.notes.clone()));
+        Known { look: found.look, update: found.update.clone(), newer }
     }
 
     fn say(&self, update: Update) {
-        self.found.lock().unwrap().0 = Some(update);
+        self.found.lock().unwrap().update = Some(update);
     }
 
-    /// Downloads and installs it, then starts the new version and quits.
+    /// Downloads and installs it, also after a try that failed, then starts the new version and quits.
     pub fn install(self: &Arc<Self>) {
         let mut found = self.found.lock().unwrap();
-        let (Some(Update::Ready(_)), Some(news)) = &*found else { return };
-        let news = news.clone();
-        found.0 = Some(Update::Coming(0));
+        let (Some(Update::Ready(_) | Update::Failed(_)), Some(news)) = (&found.update, found.news.clone()) else { return };
+        found.update = Some(Update::Coming(0));
         drop(found);
         let me = self.clone();
         std::thread::spawn(move || {
@@ -182,7 +247,7 @@ pub fn small_file(address: &str, most: u64) -> Result<Vec<u8>, String> {
 
 fn look() -> Result<News, String> {
     let mut answer = agent(Duration::from_secs(40)).get(NEWS).call().map_err(|error| error.to_string())?;
-    let text = answer.body_mut().with_config().limit(10_000).read_to_string().map_err(|error| error.to_string())?;
+    let text = answer.body_mut().with_config().limit(LONGEST_NEWS).read_to_string().map_err(|error| error.to_string())?;
     News::read(&text, KEY).ok_or_else(|| "the answer isn't from the publisher".into())
 }
 
@@ -268,16 +333,53 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
             asker.look_now();
         });
-        updates.wait(Duration::from_secs(20));
+        assert!(!updates.wait(Duration::from_secs(20), Asked::ByOpening));
         assert!(start.elapsed() < Duration::from_secs(10));
 
         // Asked while it wasn't waiting.
         updates.look_now();
-        updates.wait(Duration::from_secs(20));
+        assert!(!updates.wait(Duration::from_secs(20), Asked::ByOpening));
         assert!(start.elapsed() < Duration::from_secs(10));
 
         let start = Instant::now();
-        updates.wait(Duration::from_millis(80));
+        assert!(!updates.wait(Duration::from_millis(80), Asked::ByOpening));
         assert!(start.elapsed() >= Duration::from_millis(80));
+    }
+
+    #[test]
+    fn asking_by_hand_does_not_have_to_rest() {
+        let (updates, long, start) = (updates(), Duration::from_secs(20), Instant::now());
+        // Opening the window does, but isn't forgotten.
+        updates.look_now();
+        assert!(!updates.wait(Duration::from_millis(80), Asked::ByHand));
+        assert!(start.elapsed() >= Duration::from_millis(80));
+        assert!(!updates.wait(long, Asked::ByOpening));
+
+        updates.check();
+        updates.look_now();
+        assert!(updates.wait(long, Asked::ByHand));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        // Clicking again while it looks changes nothing.
+        updates.check();
+        assert!(!updates.wait(Duration::from_millis(20), Asked::ByHand));
+    }
+
+    #[test]
+    fn a_newer_version_is_kept_with_what_is_new() {
+        let home = std::env::temp_dir().join(format!("sidelap-versions-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("data")).unwrap();
+        let updates = Updates { data: home.join("data"), found: Default::default(), asked: Default::default(), asking: Default::default() };
+        let news = |version: &str| {
+            let file = Download { size: 5, sha256: "ab".into() };
+            News { version: version.into(), windows: file.clone(), mac: file, notes: "- One".into() }
+        };
+        updates.check();
+        assert_eq!(updates.known().look, Look::Now);
+        updates.heard(news(VERSION), true, |_| panic!("nothing to tell"));
+        assert_eq!(updates.known(), Known { look: Look::Done, update: None, newer: None });
+        updates.heard(news("999.0.0"), true, |_| panic!("they are looking at it"));
+        let newer = Some(("999.0.0".to_string(), "- One".to_string()));
+        assert_eq!(updates.known(), Known { look: Look::Done, update: Some(Update::Ready("999.0.0".into())), newer });
+        let _ = std::fs::remove_dir_all(home);
     }
 }

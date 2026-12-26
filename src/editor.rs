@@ -290,7 +290,7 @@ fn line(ui: &Ui, text: &str, font: FontId, colour: Color32, width: f32) -> std::
     ui.painter().layout_job(job)
 }
 
-fn icon_button(ui: &mut Ui, symbol: &str, label: &str, on: bool) -> Response {
+pub fn icon_button(ui: &mut Ui, symbol: &str, label: &str, on: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, label));
     if on || response.hovered() || response.has_focus() {

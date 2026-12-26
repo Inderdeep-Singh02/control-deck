@@ -3,8 +3,8 @@
 //!   cargo run --example publish -- key
 //!       Makes the signing key if there is none yet, and shows the half that goes in src/news.rs.
 //!   cargo run --example publish -- sign <version> <Sidelap.exe> [<Sidelap.zip>]
-//!       Writes update.txt, which tells every Sidelap that this version is out. Without the zip,
-//!       only those on Windows.
+//!       Writes update.txt, which tells every Sidelap that this version is out, and what is new in it
+//!       according to docs/whats-new.md. Without the zip, only those on Windows.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 #[allow(dead_code)]
 mod news;
 
-use news::{Download, KEY, News, from_hex, hex};
+use news::{Download, KEY, LONGEST, News, from_hex, hex, points};
 
 /// Outside the project, so it can't end up on GitHub. The folder still has the app's first name.
 fn place() -> PathBuf {
@@ -49,8 +49,11 @@ fn main() {
             let keys = keys().expect("there is no signing key on this computer");
             let none = || Download { size: 0, sha256: String::new() };
             let mac = mac.first().map_or_else(none, |mac| describe(mac));
-            let news = News { version: version.into(), windows: describe(windows), mac };
+            let notes = std::fs::read_to_string("docs/whats-new.md").expect("docs/whats-new.md");
+            assert!(!points(&notes).is_empty(), "docs/whats-new.md has no list of what is new");
+            let news = News { version: version.into(), windows: describe(windows), mac, notes };
             let text = news.sign(&keys);
+            assert!((text.len() as u64) < LONGEST, "docs/whats-new.md is too long: installed copies could not read update.txt");
             assert_eq!(News::read(&text, KEY), Some(news), "the app would not accept this key or version");
             std::fs::write("update.txt", text).unwrap();
             println!("update.txt now says {version}");

@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::journal::log;
 use crate::server::Deck;
-use crate::update::{Update, Updates};
+use crate::update::{Known, Updates};
 use crate::{autostart, host};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -67,7 +67,9 @@ pub struct Snapshot {
     pub theme: String,
     /// The room the last phone had, upright and sideways.
     pub rooms: [Room; 2],
-    pub update: Option<Update>,
+    pub known: Known,
+    /// Restarting would forget what to put back after a call, so no updates until then.
+    pub in_call: bool,
     /// Why coding agents can't ask phones.
     pub agents_problem: Option<String>,
     /// How often the person asked for the window while it was open.
@@ -81,6 +83,7 @@ pub enum Wish {
     Remove(String),
     LookAgain,
     StartByItself(bool),
+    CheckForUpdates,
     Update,
     /// Have the laptop ask whether we may press keys.
     AskForAccess,
@@ -144,8 +147,7 @@ impl WindowProcess {
                 let now = Snapshot {
                     starts_by_itself: autostart::is_on(),
                     needs_access: !host::may_press_keys(),
-                    // Restarting would forget what to put back after a call.
-                    update: updates.state().filter(|_| !deck.is_in_call()),
+                    known: updates.known(),
                     called: called.load(Ordering::Relaxed),
                     ..deck.snapshot()
                 };
@@ -185,6 +187,8 @@ impl WindowProcess {
             Wish::LookAgain => self.deck.look_again(),
             Wish::Pages(pages, earlier) => self.deck.change_pages(&pages, earlier),
             Wish::Theme(theme) => self.deck.change_theme(&theme),
+            Wish::CheckForUpdates => self.updates.check(),
+            Wish::Update if self.deck.is_in_call() => {}
             Wish::Update => self.updates.install(),
             Wish::AskForAccess => host::ask_for_access(),
             Wish::StartByItself(on) => {

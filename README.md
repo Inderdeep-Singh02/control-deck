@@ -64,9 +64,11 @@ Android use the menu > **Add to Home screen**. Without the browser's bars there 
 When a new version is out, the window says so. Click **Update** and Sidelap downloads it, replaces itself and opens
 again. Your buttons and your phone's link stay as they are.
 
+The last line of the window says which version you have. **Check for updates** looks for a newer one and shows what's new.
+
 It asks GitHub for the newest version when you open the window and every few hours, and sends nothing about you or your
-laptop. Every update carries a signature, and the app refuses one that doesn't come from the publisher. To turn this off,
-put `"updates": false` in `deck.json`.
+laptop. Every update carries a signature, and the app refuses one that doesn't come from the publisher. To stop
+it from looking by itself, put `"updates": false` in `deck.json`.
 
 ## Networks
 

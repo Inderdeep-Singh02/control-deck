@@ -805,13 +805,14 @@ impl Deck {
             deck_problem: now.deck_problem.clone(),
             starts_by_itself: false, // these four are filled in by link.rs
             needs_access: false,
-            update: None,
+            known: Default::default(),
             called: 0,
             pages: now.deck.written.clone(),
             rooms: now.rooms,
             own_pages: now.own_pages.clone(),
             theme: now.deck.theme.into(),
             agents_problem: now.agents_problem.clone(),
+            in_call: now.call.is_some(),
         }
     }
 
