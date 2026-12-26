@@ -589,8 +589,8 @@ mod tests {
 
     #[test]
     fn programs_a_session_left_running_are_found() {
-        // Another shell than the real ones, or the other tests would seem to be at work.
-        let (program, name) = if cfg!(windows) { ("cmd", "cmd") } else { ("/bin/sh", "sh") };
+        // Something that waits like a shell, but that no other test starts at the same time.
+        let (program, name) = if cfg!(windows) { ("sort", "sort") } else { ("/bin/sh", "sh") };
         let me = std::process::id();
         let mut shell = std::process::Command::new(program);
         let mut shell = shell.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();

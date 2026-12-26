@@ -1,0 +1,3 @@
+# Microsoft's runtime goes into the app itself. A fresh Windows doesn't have it, and the app wouldn't open there.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
