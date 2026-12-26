@@ -143,6 +143,21 @@
   .card { min-width: 0; min-height: 0; container-type: size; }
   .card > .inside { height: 100%; }
   .card.none .inside { opacity: .5; }
+  .level.routed { height: auto; min-height: 62px; grid-template-rows: minmax(62px, 1fr); row-gap: 0; }
+  .level.routed .name { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin-right: 2px; }
+  .level.routed .name b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+  .level.routed .name output { font-size: 13px; }
+  .level .route { justify-self: end; width: 44px; height: 44px; margin-right: -6px; display: grid; place-items: center; padding: 0; border-radius: 22px; color: var(--soft); transition: background-color .2s; }
+  .level .route:active, .level .route[aria-expanded=true] { background: rgb(var(--tint) / 16%); }
+  .level .route svg { width: 22px; height: 22px; opacity: .7; }
+  .level .route.own { color: var(--ink); }
+  .level .route.own svg { opacity: 1; }
+  .routes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 14px; }
+  .routes button { display: flex; align-items: center; gap: 7px; min-height: 42px; max-width: 100%; padding: 0 15px 0 11px; border-radius: var(--chip, 21px); background: rgb(var(--tint) / 12%); font-size: 14px; }
+  .routes button:active { background: rgb(var(--tint) / 24%); }
+  .routes button[aria-checked=true] { background: var(--on); color: var(--on-ink); font-weight: 600; }
+  .routes span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .routes svg { flex: none; width: 20px; height: 20px; }
   .level.card { height: auto; padding: 0; display: block; }
   .level.card .inside { display: grid; grid-template: "mark output" auto "slider slider" auto / auto minmax(0, 1fr); align-content: center; align-items: center; padding: 0 14px; }
   .level.card .inside > div { grid-area: slider; }
@@ -636,7 +651,7 @@
     #sound #call { grid-area: call; min-height: var(--wide); }
     #sound #open-films { grid-area: films; min-height: var(--wide); }
     #sound > :is(.player, #outputs, #calls) { margin-bottom: var(--gap); }
-    #sound #mixer { grid-area: mixer; display: flex; flex-direction: column; }
+    #sound #mixer { grid-area: mixer; display: flex; flex-direction: column; align-self: start; min-height: 100%; }  /* more apps than fit make it longer */
     #mixer > .level { flex: 1 0 auto; }
     #mixer > p { flex: 1 0 auto; display: grid; align-content: center; }
   }
@@ -1180,6 +1195,7 @@ function showApps(apps) {
     const level = appLevels.get(app.id), place = $('mixer').children[index + 1];  // after the main volume
     if (place !== level.element) $('mixer').insertBefore(level.element, place || null);
     level.show(app.volume, app.muted);
+    level.showRoute(app.output, state.outputs || []);
   });
   none.hidden = apps.some(app => app.id !== 'system');
 }
@@ -1230,9 +1246,9 @@ class Level {
     slider.setAttribute('aria-label', title);
     if (name.startsWith('app:')) {
       this.element.classList.add('named');
-      const text = document.createElement('span');
-      text.className = 'name'; text.textContent = title;
-      slider.before(text);
+      this.line = document.createElement('span');
+      this.line.className = 'name'; this.line.textContent = title;
+      slider.before(this.line);
     }
     slider.onpointerdown = event => {
       slider.setPointerCapture(event.pointerId);
@@ -1267,6 +1283,46 @@ class Level {
     this.wasMuted = !!muted;
     if (value != null && !this.from && Date.now() > this.busyUntil) this.paint(value);
     this.output.textContent = muted ? 'Off' : `${this.value}%`;
+  }
+  /** Which output this app has for itself; null while it follows the laptop, undefined if it can't have one. */
+  showRoute(own, outputs) {
+    const now = JSON.stringify([own, outputs]);
+    if (now === this.routes) return;
+    this.routes = now;
+    const can = own !== undefined && (!!own || outputs.length > 1);
+    if (can !== !!this.route) {
+      this.element.classList.toggle('routed', can);
+      this.line.replaceChildren(...can ? [make('b', '', this.title), this.output] : [this.title]);
+      if (can) { this.route = make('button', 'route', '', this.element); this.route.onclick = () => this.openRoutes(!this.picks); }
+      else { this.openRoutes(false); this.route.remove(); this.route = null; this.element.append(this.output); }
+    }
+    if (!can) return;
+    const active = outputs.find(output => output.id === (own || outputs.find(output => output.active)?.id));
+    this.route.classList.toggle('own', !!own);
+    this.route.innerHTML = icon(active?.kind || 'speakers');
+    this.route.ariaLabel = `Where ${this.title} plays: ${own ? active?.name || 'its own output' : 'same as the laptop'}`;
+    this.route.ariaExpanded = !!this.picks;
+    if (!this.picks) return;
+    this.picks.replaceChildren(...[{ id: null, name: 'Same as laptop' }, ...outputs].map(output => {
+      const pick = make('button', '', '', this.picks);
+      pick.role = 'radio'; pick.ariaChecked = output.id === own;
+      pick.innerHTML = output.kind ? icon(output.kind) : icon('sound');
+      make('span', '', output.name, pick);
+      pick.onclick = () => {
+        if (!send({ t: 'route', id: this.name.slice(4), output: output.id })) return;
+        for (const other of this.picks.children) other.ariaChecked = other === pick;
+        setTimeout(() => this.openRoutes(false), 350);
+      };
+      return pick;
+    }));
+  }
+  openRoutes(open) {
+    if (open) for (const other of appLevels.values()) other.openRoutes(false);
+    if (open === !!this.picks) return;
+    if (open) { this.picks = make('div', 'routes', '', this.element); this.picks.role = 'radiogroup'; this.picks.ariaLabel = `Where ${this.title} plays`; }
+    else { this.picks.remove(); this.picks = null; }
+    this.routes = null;
+    showApps(state.apps);
   }
   paint(value) {
     this.value = value;

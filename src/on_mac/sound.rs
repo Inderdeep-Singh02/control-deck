@@ -101,6 +101,10 @@ pub fn set_app_volume(_app_id: &str, _percent: i32) -> Done {
     no_mixer()
 }
 
+pub fn set_app_output(_app_id: &str, _output: Option<&str>) -> Done {
+    no_mixer()
+}
+
 pub fn toggle_app_mute(_app_id: &str) -> Done {
     no_mixer()
 }

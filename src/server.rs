@@ -1032,6 +1032,10 @@ impl Deck {
                 let id = text("id")?;
                 self.start(phone, async move { deck.then_refresh(move || sound::toggle_app_mute(&id)).await });
             }
+            "route" => {
+                let (id, output) = (text("id")?, message["output"].as_str().map(str::to_string));
+                self.start(phone, async move { deck.then_refresh(move || sound::set_app_output(&id, output.as_deref())).await });
+            }
             "music" => {
                 let (player, what, value) = (text("id")?, text("do")?, message["v"].as_f64().unwrap_or(0.0) as i64);
                 if !["play", "next", "previous", "seek", "shuffle", "repeat"].contains(&what.as_str()) {

@@ -9,7 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
-use windows::Win32::Foundation::{CloseHandle, PROPERTYKEY};
+use windows::Win32::Foundation::{CloseHandle, E_NOINTERFACE, PROPERTYKEY};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantToStringAlloc, PropVariantToUInt32};
@@ -17,7 +17,8 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::IShellItem2;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::core::{GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
+use windows::Win32::System::WinRT::RoGetActivationFactory;
+use windows::core::{GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, w};
 
 use super::pc::{self, take_text};
 use crate::fault::{Done, say};
@@ -245,7 +246,13 @@ fn identify_player(pid: u32) -> Option<App> {
 
 /// How likely this entry is the one you are hearing: playing first, then on the current output.
 type Rank = (bool, bool);
-type Entries = Vec<(Rank, ISimpleAudioVolume)>;
+type Entries = Vec<Entry>;
+
+struct Entry {
+    rank: Rank,
+    volume: ISimpleAudioVolume,
+    pid: u32,
+}
 
 /// Every program with sound open, on every output. Programs leave idle entries behind on outputs
 /// they used before, hence the ranks.
@@ -268,7 +275,7 @@ fn sessions() -> Done<HashMap<App, Entries>> {
                     alive.insert(pid);
                     if let Some(app) = identify_player(pid) {
                         let rank = (state == AudioSessionStateActive, on_current);
-                        found.entry(app).or_default().push((rank, control.cast()?));
+                        found.entry(app).or_default().push(Entry { rank, volume: control.cast()?, pid });
                     }
                 }
                 Ok(())
@@ -282,9 +289,9 @@ fn sessions() -> Done<HashMap<App, Entries>> {
 
 /// (volume, muted) as the person hears it.
 fn heard(entries: &Entries) -> windows::core::Result<(i32, bool)> {
-    let best = entries.iter().map(|(rank, _)| *rank).max();
+    let best = entries.iter().map(|entry| entry.rank).max();
     let (mut loudest, mut all_muted) = (0, true);
-    for (_, volume) in entries.iter().filter(|(rank, _)| Some(*rank) == best) {
+    for Entry { volume, .. } in entries.iter().filter(|entry| Some(entry.rank) == best) {
         unsafe {
             loudest = loudest.max((volume.GetMasterVolume()? * 100.0).round() as i32);
             all_muted &= volume.GetMute()?.as_bool();
@@ -296,13 +303,18 @@ fn heard(entries: &Entries) -> windows::core::Result<(i32, bool)> {
 /// `hidden` are the starts of names to leave out.
 pub fn read_apps(hidden: &[String]) -> Done<Value> {
     let mut apps = Vec::new();
+    let connected: Vec<String> = devices()?.iter().filter_map(|device| id_of(device).ok()).collect();
     for (app, entries) in sessions()? {
         let name = app.name.to_lowercase();
         if hidden.iter().any(|start| name.starts_with(&start.to_lowercase())) {
             continue;
         }
         if let Ok((volume, muted)) = heard(&entries) {
-            let row = json!({"id": app.id, "name": app.name, "volume": volume, "muted": muted});
+            let mut row = json!({"id": app.id, "name": app.name, "volume": volume, "muted": muted});
+            // Windows' own sounds always follow the laptop.
+            if app.id != "system" && let Some(own) = entries.first().and_then(|entry| own_output(entry.pid)) {
+                row["output"] = json!(own.filter(|id| connected.contains(id)));
+            }
             apps.push(((app.id == "system", name, app.id), row));
         }
     }
@@ -316,7 +328,7 @@ fn entries_of(app_id: &str) -> Done<Entries> {
 }
 
 pub fn set_app_volume(app_id: &str, percent: i32) -> Done {
-    for (_, volume) in entries_of(app_id)? {
+    for Entry { volume, .. } in entries_of(app_id)? {
         unsafe {
             volume.SetMasterVolume(percent as f32 / 100.0, std::ptr::null())?;
             if percent > 0 && volume.GetMute()?.as_bool() {
@@ -330,8 +342,81 @@ pub fn set_app_volume(app_id: &str, percent: i32) -> Done {
 pub fn toggle_app_mute(app_id: &str) -> Done {
     let entries = entries_of(app_id)?;
     let mute = !heard(&entries)?.1;
-    for (_, volume) in &entries {
+    for Entry { volume, .. } in &entries {
         unsafe { volume.SetMute(mute, std::ptr::null())? };
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------- an output for one app
+//
+// What Windows' own "App volume and device preferences" calls. It is not documented, and Windows
+// remembers the choice for the program, also after it has closed.
+
+const POLICY: PCWSTR = w!("Windows.Media.Internal.AudioPolicyConfig");
+/// The same functions, for Windows 11 and for older ones.
+const POLICY_IDS: [u128; 2] = [0xAB3D4648_E242_459F_B02F_541C70306324, 0x2A59116D_6C4F_45E0_A74F_707E3FEF9258];
+const SET_OUTPUT: usize = 25;
+const GET_OUTPUT: usize = 26;
+/// Around the ID of an output.
+const BEFORE: &str = r"\\?\SWD#MMDEVAPI#";
+const AFTER: &str = "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+
+thread_local! {
+    static CONFIG: RefCell<Option<IUnknown>> = const { RefCell::new(None) };
+}
+
+fn policy() -> windows::core::Result<IUnknown> {
+    if let Some(known) = CONFIG.with_borrow(Clone::clone) {
+        return Ok(known);
+    }
+    let factory: IUnknown = unsafe { RoGetActivationFactory(&HSTRING::from_wide(POLICY.as_wide()))? };
+    let mut raw: *mut c_void = std::ptr::null_mut();
+    let found = POLICY_IDS.iter().any(|id| unsafe { factory.query(&GUID::from_u128(*id), &mut raw) }.is_ok());
+    if !found {
+        return Err(E_NOINTERFACE.into());
+    }
+    let config = unsafe { IUnknown::from_raw(raw) }; // releases it when done
+    CONFIG.set(Some(config.clone()));
+    Ok(config)
+}
+
+/// None if Windows can't tell, and Some(None) for a program that plays where everything plays.
+fn own_output(pid: u32) -> Option<Option<String>> {
+    type Get = unsafe extern "system" fn(*mut c_void, u32, i32, i32, *mut HSTRING) -> HRESULT;
+    let config = policy().ok()?;
+    let mut text = HSTRING::new();
+    let done = unsafe {
+        let table = *(config.as_raw() as *const *const usize);
+        let get: Get = std::mem::transmute(*table.add(GET_OUTPUT));
+        get(config.as_raw(), pid, eRender.0, eMultimedia.0, &mut text)
+    };
+    if done.is_err() {
+        CONFIG.set(None);
+        return None;
+    }
+    let text = text.to_string_lossy();
+    Some(text.strip_prefix(BEFORE).and_then(|rest| rest.strip_suffix(AFTER)).map(Into::into))
+}
+
+/// Without an output, the app plays where everything plays again.
+pub fn set_app_output(app_id: &str, output: Option<&str>) -> Done {
+    if output.is_some_and(|id| !devices().is_ok_and(|every| every.iter().any(|device| id_of(device).is_ok_and(|other| other == id)))) {
+        return say("That output isn't connected any more.");
+    }
+    type Set = unsafe extern "system" fn(*mut c_void, u32, i32, i32, *mut c_void) -> HRESULT;
+    let pids: HashSet<u32> = entries_of(app_id)?.iter().map(|entry| entry.pid).collect();
+    let config = policy()?;
+    let text = output.map(|id| HSTRING::from(format!("{BEFORE}{id}{AFTER}"))).unwrap_or_default();
+    for pid in pids {
+        // The last one is for calls.
+        for role in [eConsole, eMultimedia, eCommunications] {
+            unsafe {
+                let table = *(config.as_raw() as *const *const usize);
+                let set: Set = std::mem::transmute(*table.add(SET_OUTPUT));
+                set(config.as_raw(), pid, eRender.0, role.0, std::mem::transmute_copy(&text)).ok().inspect_err(|_| CONFIG.set(None))?;
+            }
+        }
     }
     Ok(())
 }
