@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use eframe::egui::FontData;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemDirectoryW};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::*;
@@ -89,6 +90,20 @@ impl OnlyOne {
 
 static MAIN_THREAD: OnceLock<u32> = OnceLock::new();
 
+/// Only takes libraries from Windows' own folder. Otherwise one that lies next to the app, such as in
+/// Downloads, would be used instead. build.rs sees to those that are needed before `main`.
+pub fn only_own_libraries() {
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
+/// Where Windows keeps its own programs.
+pub fn system_folder() -> Option<String> {
+    let mut path = [0; 260];
+    let length = unsafe { GetSystemDirectoryW(Some(&mut path)) } as usize;
+    let known = path.get(..length).filter(|path| !path.is_empty()).map(String::from_utf16_lossy);
+    Some(known.unwrap_or_else(|| r"C:\Windows\System32".into()))
+}
+
 /// Can be called from any thread. Ends `run_until_quit`.
 pub fn quit() {
     if let Some(&thread) = MAIN_THREAD.get() {
@@ -103,6 +118,28 @@ pub fn run_until_quit() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+    }
+}
+
+static LAST_WORDS: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Calls `then` when Windows shuts down or the person signs out. That ends us without `run_until_quit`
+/// ever returning, and only windows are told. So this makes one that nobody sees.
+pub fn before_shutdown(then: impl Fn() + Send + Sync + 'static) {
+    unsafe extern "system" fn hear(window: HWND, message: u32, one: WPARAM, two: LPARAM) -> LRESULT {
+        if message == WM_ENDSESSION && one.0 != 0 && let Some(then) = LAST_WORDS.get() {
+            then();
+        }
+        unsafe { DefWindowProcW(window, message, one, two) }
+    }
+    if LAST_WORDS.set(Box::new(then)).is_err() {
+        return;
+    }
+    let name = w!("SidelapShutdown");
+    unsafe {
+        let Ok(program) = GetModuleHandleW(None) else { return };
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(hear), hInstance: program.into(), lpszClassName: name, ..Default::default() });
+        let _ = CreateWindowExW(WS_EX_TOOLWINDOW, name, name, WS_POPUP, 0, 0, 0, 0, None, None, Some(program.into()), None);
     }
 }
 

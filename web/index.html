@@ -829,7 +829,7 @@ const ICONS = {/*icons*/};
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.key}</svg>`;
 
 // ------------------------------------------------------------- connection
-let socket, lastHeard = 0, retry, downTimer = 0, slowTimer = 0, version = '', page, deckProblem = null, state = {}, callOutput = '';
+let socket, replaced = false, lastHeard = 0, retry, downTimer = 0, slowTimer = 0, version = '', page, deckProblem = null, state = {}, callOutput = '';
 
 function send(message) {
   if (socket?.readyState !== WebSocket.OPEN) return false;  // never save presses up for later
@@ -859,10 +859,11 @@ function connect() {
     else if (message.t === 'done') flash(message.id);
     else if (message.t === 'watch') watchYouTube(message);
     else if (message.t === 'videos') listVideos(message.all);
+    else if (message.t === 'renewed') { replaced = true; linkSays('This link was replaced. Scan the new code on the laptop.'); }
     else if (message.t === 'note') toast(message.text);
     else if (message.t === 'error') { toast(message.text); if (watching?.waits) stopWatching(); }
   };
-  mine.onclose = () => { setOnline(false); retry = setTimeout(connect, 1500); };
+  mine.onclose = () => { setOnline(false); if (!replaced) retry = setTimeout(connect, 1500); };
 }
 
 function setOnline(online) {
@@ -875,20 +876,20 @@ function setOnline(online) {
   }
   endTouch();
   // A quick reconnect needs no message. These run once, however often it tries again.
-  slowTimer ||= setTimeout(() => { linkSays('Connecting'); document.body.classList.add('slow'); }, 500);
-  downTimer ||= setTimeout(() => linkSays("Can't reach the laptop. Is Sidelap open, and are both on the same network?"), 5000);
+  slowTimer ||= setTimeout(() => { if (!replaced) linkSays('Connecting'); document.body.classList.add('slow'); }, 500);
+  if (!replaced) downTimer ||= setTimeout(() => linkSays("Can't reach the laptop. Is Sidelap open, and are both on the same network?"), 5000);
 }
 const linkSays = text => $('link').querySelector('span').textContent = text;
 
 function showProblem(text) { text ||= tooOld; $('problem').textContent = text || ''; $('problem').hidden = !text; }
 
 setInterval(() => {
-  if (document.hidden || socket?.readyState === WebSocket.CLOSED) return;
+  if (document.hidden || replaced || socket?.readyState === WebSocket.CLOSED) return;
   if (Date.now() - lastHeard > 7000) { setOnline(false); connect(); }
   else send({ t: 'ping' });
 }, 2500);
 // iPhones cut the connection in the background, so check the moment the deck is opened again.
-document.addEventListener('visibilitychange', () => { if (document.hidden) wantStats(); else connect(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) wantStats(); else if (!replaced) connect(); });
 
 let toastTimer;
 function toast(text, act = null) {
@@ -1785,7 +1786,11 @@ const folded = new Set();  // questions the person put away
 let questions = [], opened = null, settling, hasAnswered = false, before = null;
 try { hasAnswered = !!localStorage.getItem('answered'); } catch {}
 const texts = new ResizeObserver(entries => entries.forEach(({ target }) => readOn(target)));
-const readOn = text => text.classList.toggle('more', text.scrollHeight - text.scrollTop - text.clientHeight > 4);
+const readOn = text => {
+  const more = text.scrollHeight - text.scrollTop - text.clientHeight > 4;
+  text.classList.toggle('more', more);
+  if (!more && text.clientHeight) { text.onread?.(); text.onread = null; }
+};
 
 function make(kind, className, text, inside) {
   const element = document.createElement(kind);
@@ -1885,13 +1890,24 @@ function questionCard({ id, agent, kind, title, why, parts = [], cut, questions 
 
   make('h2', '', title, card);
   if (why) make('p', '', why, card);
-  for (const part of parts) longText(make('pre', part.kind, part.text, card));
+  // Nobody should say yes to something they haven't seen, so all of it has to have been on the screen once.
+  const unread = new Set();
+  const seen = () => { yes.disabled = unread.size > 0; toRead.hidden = !unread.size; };
+  for (const part of parts) {
+    const text = make('pre', part.kind, part.text, card);
+    unread.add(text); text.onread = () => { unread.delete(text); seen(); };
+    longText(text);
+  }
+  const toRead = make('p', 'to-read', 'Scroll through all of it first.');
+  const yes = make('button', 'yes', kind === 'plan' ? 'Go ahead' : 'Allow');
+  yes.onclick = () => answer({ yes: true });
+  if (!cut) { card.append(toRead); seen(); }
   if (cut) make('p', '', 'This is too long to show here. Read it on the laptop.', card);
   const own = kind === 'plan' && input('What should change?', null, () => own.value.trim() && no.click());
   const does = make('div', 'answers', '', card);
   const no = make('button', 'no', kind === 'plan' ? 'Keep planning' : 'Deny', does);
   no.onclick = () => answer({ yes: false, say: own ? own.value : '' });
-  if (!cut) make('button', 'yes', kind === 'plan' ? 'Go ahead' : 'Allow', does).onclick = () => answer({ yes: true });
+  if (!cut) does.append(yes);
   if (agent === 'Codex') make('p', '', 'After a minute, Codex asks on the laptop instead.', card);
   return card;
 }

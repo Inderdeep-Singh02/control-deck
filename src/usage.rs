@@ -103,7 +103,8 @@ pub fn sign_in(folder: &Path) -> Done {
 /// Where Claude Code is. Programs with a window don't always get to know the terminal's PATH.
 fn program() -> Option<PathBuf> {
     let home = std::env::home_dir().unwrap_or_default();
-    let folders = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect::<Vec<_>>()).unwrap_or_default();
+    let mut folders = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect::<Vec<_>>()).unwrap_or_default();
+    folders.retain(|folder| folder.is_absolute()); // never whatever lies in the folder we were started from
     let usual = [home.join(".local/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()];
     let name = if cfg!(windows) { "claude.exe" } else { "claude" };
     // npm puts a script in the folder, which starts the program below it.

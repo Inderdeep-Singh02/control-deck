@@ -55,5 +55,7 @@ The Mac app is not part of this for now, because GitHub often has no Mac free. `
 and Sidelap on a Mac offers no update.
 
 - The repository has to be public: from a private one, nobody can download the update.
+- Before it signs, the script asks GitHub which file it built from the version marked on this computer. If the one on the
+  download page is another, it stops.
 - The signing key is in `.control-deck\signing-key.txt` in the publisher's user folder, never in this project. Keep a copy.
   Without it, installed copies accept no more updates.

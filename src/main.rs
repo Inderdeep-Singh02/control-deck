@@ -50,6 +50,7 @@ struct Options {
 }
 
 fn main() {
+    host::only_own_libraries();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let has = |name: &str| arguments.iter().any(|argument| argument == name);
     let after = |name: &str| arguments.iter().skip_while(|argument| *argument != name).nth(1);
@@ -147,6 +148,10 @@ fn run_tray(options: Options) {
         window.open();
     }
 
+    {
+        let deck = deck.clone();
+        host::before_shutdown(move || deck.finish());
+    }
     host::run_until_quit();
     deck.finish();
     drop(tray);

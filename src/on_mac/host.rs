@@ -191,6 +191,14 @@ fn stop(main: MainThreadMarker) {
     }
 }
 
+/// macOS doesn't look for libraries next to a program.
+pub fn only_own_libraries() {}
+
+/// Only Windows has one.
+pub fn system_folder() -> Option<String> {
+    None
+}
+
 /// Can be called from any thread. Ends `run_until_quit`.
 pub fn quit() {
     DispatchQueue::main().exec_async(|| stop(MainThreadMarker::new().expect("not on the main thread")));
@@ -201,6 +209,9 @@ pub fn run_until_quit() {
         NSApplication::sharedApplication(main).run();
     }
 }
+
+/// Not told yet: signing out of macOS ends us without a word.
+pub fn before_shutdown(_then: impl Fn() + Send + Sync + 'static) {}
 
 /// The icon in the menu bar. A click opens the menu, like every other icon there.
 pub fn tray_icon() -> TrayIconBuilder {

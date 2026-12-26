@@ -16,6 +16,7 @@ use axum::body::{Body, Bytes};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use http_body::{Frame, SizeHint};
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, spawn_blocking};
 
 /// What phones can play, though not every phone all of it.
@@ -102,7 +103,7 @@ fn is_away(_: &Metadata) -> bool {
 }
 
 /// The part of it that was asked for, or all of it.
-pub async fn serve(video: Video, asked: Option<&str>) -> Response {
+pub async fn serve(video: Video, asked: Option<&str>, link: watch::Receiver<String>) -> Response {
     let opened = spawn_blocking(move || -> io::Result<_> {
         let file = File::open(&video.path)?;
         let size = file.metadata()?.len();
@@ -117,7 +118,7 @@ pub async fn serve(video: Video, asked: Option<&str>) -> Response {
     ];
     let (first, last) = match part(asked, size) {
         Asked::All => {
-            let body = Body::new(Sending { file: Some(file), left: size, reading: None });
+            let body = Body::new(Sending { file: Some(file), left: size, reading: None, link });
             return (headers, [(header::CONTENT_LENGTH, size)], body).into_response();
         }
         Asked::Part(first, last) => (first, last),
@@ -130,7 +131,7 @@ pub async fn serve(video: Video, asked: Option<&str>) -> Response {
     }
     let left = last - first + 1;
     let about = [(header::CONTENT_RANGE, format!("bytes {first}-{last}/{size}")), (header::CONTENT_LENGTH, left.to_string())];
-    let body = Body::new(Sending { file: Some(file), left, reading: None });
+    let body = Body::new(Sending { file: Some(file), left, reading: None, link });
     (StatusCode::PARTIAL_CONTENT, headers, about, body).into_response()
 }
 
@@ -165,6 +166,8 @@ struct Sending {
     file: Option<File>,
     left: u64,
     reading: Option<JoinHandle<io::Result<(File, Bytes)>>>,
+    /// With which the phone came. It ends with it.
+    link: watch::Receiver<String>,
 }
 
 impl http_body::Body for Sending {
@@ -173,6 +176,9 @@ impl http_body::Body for Sending {
 
     fn poll_frame(mut self: Pin<&mut Self>, context: &mut Context) -> Poll<Option<io::Result<Frame<Bytes>>>> {
         let me = &mut *self;
+        if me.link.has_changed().unwrap_or(true) {
+            return Poll::Ready(Some(Err(io::ErrorKind::ConnectionAborted.into())));
+        }
         if me.reading.is_none() {
             let Some(mut file) = me.file.take().filter(|_| me.left > 0) else { return Poll::Ready(None) };
             let most = me.left.min(PART as u64) as usize;

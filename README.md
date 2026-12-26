@@ -149,11 +149,12 @@ What Claude Code or Codex asks shows up on the deck as well:
 | **Who is asked** | Phone and laptop at the same time. The first answer counts. | Your phone first. After a minute, or without a phone, the laptop. |
 | **To start** | Nothing. | Trust Sidelap's hook once: type `/hooks` in Codex. |
 
-Something too long to read on a phone can only be allowed on the laptop.
+If something doesn't fit on the screen, scroll through all of it before you can allow it. What is too long to read on a phone
+can only be allowed on the laptop.
 
 For this, Sidelap adds one hook to Claude Code's `settings.json` and one to Codex's `hooks.json` when a phone first connects,
-and changes nothing else in them. While Sidelap is closed, both ask on the laptop as usual. If you don't want this, put
-`"answers": false` in `deck.json`, which also takes the hooks out again. Do that before you delete Sidelap.
+and changes nothing else in them. When Sidelap closes it takes them out again, and both ask on the laptop as usual. If you
+don't want this at all, put `"answers": false` in `deck.json`.
 
 Cursor, Copilot and Gemini CLI offer no way to answer them from another app just when they ask, so they stay on the
 laptop.
@@ -288,10 +289,10 @@ and reopen the deck. If your phone has Reduce Transparency on, the glass becomes
 - **Play/Pause works on whatever is playing**, and Play brings back whatever played last. Some YouTube tabs ignore Windows' media commands, so for YouTube the deck presses the page's own button. That needs YouTube in English, and in front in its browser window (other windows can cover it).
 - **The phone's screen turns off by itself.** To keep the deck lit, turn that off while you use it. On an iPhone: Settings > Display & Brightness > Auto-Lock > Never.
 - **The deck can lock the laptop but not unlock it.** Windows ignores remote keys on the lock screen, and in windows running as administrator.
-- **Anyone with your deck link on an approved network can control the laptop.** For a new link, quit the app, delete `data\key.txt`, open the app and scan the new code.
+- **Anyone with your deck link on an approved network can control the laptop.** If someone else may have it, or you lost a phone, click **New link** in the app's window. The old one stops working at once, and you scan the new code with the devices you still use.
 - The connection is not encrypted, which is why networks need approval. In public, use your hotspot or the cable.
 - If you open the deck on your phone on a shared Wi-Fi, someone there could still see the link. It won't work for them there, but make a new link if you're worried.
 - The names of songs, videos and coding sessions, what coding agents ask, and what Claude said last in a session you tap go to your phone and nowhere else.
-- A phone with your link can hear what the laptop plays and watch the videos in the **Videos** list. It can't hear the microphone or open any other file.
-- A YouTube video on your phone comes from YouTube, which learns the laptop's name on your network but not your link.
+- A phone with your link can hear what the laptop plays and watch the videos in the **Videos** list. There is nothing for the microphone or for other files, but whoever has the link can also open things with the keys and the trackpad.
+- A YouTube video on your phone comes from YouTube, which learns the laptop's name on your network but not your link. The laptop also gets the picture of the video you have open from there, while a phone is connected.
 - If something goes wrong, look in `data\log.txt`. It never contains what you type.

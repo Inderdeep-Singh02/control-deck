@@ -36,6 +36,7 @@ use crate::buttons::{self, Action};
 use crate::journal::log;
 use crate::link::{NetworkRow, Room, Snapshot};
 use crate::fault::{Done, Fault, say};
+use crate::news::hex;
 use crate::networks::{Approved, Network};
 use crate::sessions::Places;
 use crate::themes::THEMES;
@@ -68,7 +69,8 @@ pub struct Deck {
     home: PathBuf,
     port: u16,
     name: String,
-    key: String,
+    /// Whoever knows it is let in. Changes when the person makes a new link.
+    key: watch::Sender<String>,
     page_version: u32,
     /// Sound, brightness, networks and apps: Windows wants all of these used from one thread.
     laptop: Worker,
@@ -169,12 +171,13 @@ struct Call {
 }
 
 fn load_key(data: &Path) -> std::io::Result<String> {
-    let path = data.join("key.txt");
-    if let Ok(key) = std::fs::read_to_string(&path)
-        && !key.trim().is_empty()
-    {
-        return Ok(key.trim().to_string());
+    match std::fs::read_to_string(data.join("key.txt")) {
+        Ok(key) if !key.trim().is_empty() => Ok(key.trim().to_string()),
+        _ => new_key(data),
     }
+}
+
+fn new_key(data: &Path) -> std::io::Result<String> {
     let mut key = String::new();
     while key.len() < 14 {
         let mut byte = [0u8];
@@ -184,7 +187,7 @@ fn load_key(data: &Path) -> std::io::Result<String> {
             key.push(KEY_LETTERS[byte[0] as usize % KEY_LETTERS.len()] as char);
         }
     }
-    std::fs::write(path, &key)?;
+    std::fs::write(data.join("key.txt"), &key)?;
     Ok(key)
 }
 
@@ -211,7 +214,7 @@ impl Deck {
         let deck = Self {
             port,
             name: pc::laptop_name(),
-            key: load_key(&data)?,
+            key: watch::Sender::new(load_key(&data)?),
             page_version: hasher.finish() as u32,
             laptop: Worker::start("laptop", pc::prepare_thread),
             players: Worker::start("players", pc::prepare_players_thread),
@@ -267,8 +270,13 @@ impl Deck {
         self.now.lock().unwrap_or_else(|crashed| crashed.into_inner())
     }
 
+    #[cfg(test)]
+    fn key(&self) -> String {
+        self.key.borrow().clone()
+    }
+
     fn phone_url(&self) -> String {
-        format!("http://{}.local:{}/{}/", self.name.to_lowercase(), self.port, self.key)
+        format!("http://{}.local:{}/{}/", self.name.to_lowercase(), self.port, *self.key.borrow())
     }
 
     fn deck_file(&self) -> PathBuf {
@@ -513,7 +521,12 @@ impl Deck {
 
     // -------------------------------------------------------------- coding agents
 
-    /// Lets coding agents ask us too, from the first phone on. Unless deck.json says otherwise, which also
+    /// Tells that agents asked phones when we were last open.
+    fn asked_before(&self) -> PathBuf {
+        self.home.join("data").join("agents-ask")
+    }
+
+    /// Lets coding agents ask us too, from the very first phone on. Unless deck.json says otherwise, which also
     /// takes us out of their settings again. A second copy on another port only does what deck.json says.
     fn get_asked(&self) {
         let (wish, nobody) = {
@@ -521,10 +534,15 @@ impl Deck {
             (now.deck.answers, now.phones.is_empty())
         };
         let on = wish.unwrap_or(true);
-        if (on && nobody) || (wish.is_none() && self.port != USUAL_PORT) {
+        if wish.is_none() && self.port != USUAL_PORT {
+            return;
+        }
+        let is_known = self.agents.is_on() == Some(true) || self.asked_before().exists();
+        if on && nobody && !is_known {
             return;
         }
         let done = self.agents.set(on);
+        let _ = if self.agents.is_on() == Some(true) { std::fs::write(self.asked_before(), "") } else { std::fs::remove_file(self.asked_before()) };
         match &done {
             Ok(false) => {}
             Ok(true) if on => log("coding agents ask phones too from now on"),
@@ -534,6 +552,15 @@ impl Deck {
         }
         self.now().agents_problem = done.err();
         self.broadcast(&self.questions_message(), false);
+    }
+
+    /// While we don't run, another program could take our place and say yes to everything. So they no longer
+    /// ask here, until we are back.
+    fn leave_agents(&self) {
+        let is_ours = self.port == USUAL_PORT || self.now().deck.answers.is_some();
+        if is_ours && let Err(problem) = self.agents.set(false) {
+            log(problem);
+        }
     }
 
     /// What Claude said last, for a phone that wants to reply to it.
@@ -747,6 +774,7 @@ impl Deck {
                         own_site = Some(site);
                         self.now().problem = None;
                         log(format!("started on port {}", self.port));
+                        self.get_asked();
                     }
                     Err(error) => {
                         let problem = format!(
@@ -755,6 +783,7 @@ impl Deck {
                         );
                         if self.now().problem.replace(problem).is_none() {
                             log(format!("could not start: {error}"));
+                            self.leave_agents();
                         }
                     }
                 }
@@ -816,6 +845,20 @@ impl Deck {
         }
     }
 
+    /// Makes a new link. The old one stops working at once, and everyone who came with it is cut off.
+    pub fn renew_link(&self) {
+        match new_key(&self.home.join("data")) {
+            Ok(key) => {
+                self.key.send_replace(key);
+                log("made a new link, and cut off every phone");
+            }
+            Err(error) => {
+                log(format!("could not save a new link: {error}"));
+                self.now().deck_problem = Some("Couldn't make a new link, because it can't be saved here.".into());
+            }
+        }
+    }
+
     pub fn approve(&self, id: &str, approve: bool) {
         let mut now = self.now();
         let saved = if approve {
@@ -840,12 +883,13 @@ impl Deck {
         self.look_again.notify_one();
     }
 
-    /// Call once, right before the program ends.
+    /// Call right before the program ends.
     pub fn finish(&self) {
         if self.now().phones.values().any(|phone| phone.holding) {
             let _ = pc::hold_left(false); // never leave the mouse button down
         }
         listen::finish();
+        self.leave_agents();
         log("quit");
     }
 
@@ -1168,7 +1212,7 @@ impl Deck {
 
     // --------------------------------------------------------------- one phone
 
-    async fn talk(self: Arc<Self>, mut socket: WebSocket, from: IpAddr) {
+    async fn talk(self: Arc<Self>, mut socket: WebSocket, from: IpAddr, mut link: Link) {
         let first = [self.deck_message(), stamped(self.current_state().await)];
         for message in first {
             if socket.send(Message::text(message.to_string())).await.is_err() {
@@ -1201,6 +1245,11 @@ impl Deck {
                     continue;
                 }
                 Some(message) = outgoing.recv() => message,
+                _ = link.changed() => {
+                    let news = Message::text(json!({"t": "renewed"}).to_string());
+                    let _ = timeout(Duration::from_secs(1), socket.send(news)).await;
+                    break;
+                }
                 _ = asking.tick() => {
                     if heard.elapsed() > SILENCE {
                         break;
@@ -1222,7 +1271,7 @@ impl Deck {
 
 impl Deck {
     /// A phone plays the laptop's sound for as long as it says something every second.
-    async fn play_for(self: Arc<Self>, mut socket: WebSocket) {
+    async fn play_for(self: Arc<Self>, mut socket: WebSocket, mut link: Link) {
         log("a phone plays the laptop's sound");
         let (to, mut pieces) = mpsc::channel(25); // half a second
         listen::start(to);
@@ -1243,6 +1292,7 @@ impl Deck {
                     }
                 },
                 Some(piece) = pieces.recv() => piece,
+                _ = link.changed() => break,
                 _ = watching.tick() => {
                     if heard.elapsed() > Duration::from_secs(6) {
                         break;
@@ -1342,6 +1392,8 @@ fn end_call(call: Call) -> Done {
 // ------------------------------------------------------------------------ http
 
 type Shared = State<Arc<Deck>>;
+/// The link someone came with. Changes when it stops working.
+type Link = watch::Receiver<String>;
 type Answer = Result<Response, Response>;
 
 fn not_found() -> Response {
@@ -1350,14 +1402,15 @@ fn not_found() -> Response {
 
 impl Deck {
     /// Compares without giving away how much of a guess was right.
-    fn from_phone(&self, key: &str) -> Result<(), Response> {
-        let (guess, right) = (key.as_bytes(), self.key.as_bytes());
+    fn from_phone(&self, key: &str) -> Result<Link, Response> {
+        let link = self.key.subscribe();
+        let (guess, right) = (key.as_bytes(), link.borrow().clone().into_bytes());
         let mut wrong = guess.len() ^ right.len();
         for (index, letter) in right.iter().enumerate() {
             wrong |= (guess.get(index).copied().unwrap_or(0) ^ letter) as usize;
         }
         if std::hint::black_box(wrong) == 0 {
-            return Ok(());
+            return Ok(link);
         }
         let text = "This link is out of date. Open Sidelap on the laptop and scan the code again.";
         Err((StatusCode::NOT_FOUND, text).into_response())
@@ -1417,7 +1470,13 @@ async fn deck_page(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer
     // With its theme from the start, so it never shows another one first.
     let theme = |id: &str| format!("data-theme=\"{id}\"");
     let page = PAGE.replacen(&theme(THEMES[0].id), &theme(deck.now().deck.theme), 1);
-    Ok((PAGE_HEADERS, axum::response::Html(page)).into_response())
+    // Should text ever end up in the page as a script, it still doesn't run: only those with this number do.
+    let mut number = [0; 16];
+    host::fill_random(&mut number).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+    let number = hex(&number);
+    let page = page.replace("<script>", &format!("<script nonce=\"{number}\">"));
+    let rules = format!("script-src 'nonce-{number}'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    Ok((PAGE_HEADERS, [(header::CONTENT_SECURITY_POLICY, rules)], axum::response::Html(page)).into_response())
 }
 
 async fn home_icon(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer {
@@ -1425,22 +1484,36 @@ async fn home_icon(State(deck): Shared, UrlPath(key): UrlPath<String>) -> Answer
     Ok(([(header::CONTENT_TYPE, "image/png")], HOME_ICON).into_response())
 }
 
+/// Browsers say which page a socket belongs to. Only our own may have one.
+fn is_own_page(asked: &HeaderMap) -> bool {
+    let Some(page) = asked.get(header::ORIGIN) else { return true };
+    let own = asked.get(header::HOST).and_then(|host| host.to_str().ok()).map(|host| format!("http://{host}"));
+    own.is_some_and(|own| page.as_bytes().eq_ignore_ascii_case(own.as_bytes()))
+}
+
 async fn connect(
     State(deck): Shared,
     UrlPath(key): UrlPath<String>,
     ConnectInfo(peer): ConnectInfo<Peer>,
+    asked: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Answer {
-    deck.from_phone(&key)?;
-    Ok(upgrade.max_message_size(64 << 10).on_upgrade(move |socket| deck.talk(socket, peer.0)))
+    let link = deck.from_phone(&key)?;
+    if !is_own_page(&asked) {
+        return Err(StatusCode::FORBIDDEN.into_response());
+    }
+    Ok(upgrade.max_message_size(64 << 10).on_upgrade(move |socket| deck.talk(socket, peer.0, link)))
 }
 
-async fn listen_along(State(deck): Shared, UrlPath(key): UrlPath<String>, upgrade: WebSocketUpgrade) -> Answer {
-    deck.from_phone(&key)?;
+async fn listen_along(State(deck): Shared, UrlPath(key): UrlPath<String>, asked: HeaderMap, upgrade: WebSocketUpgrade) -> Answer {
+    let link = deck.from_phone(&key)?;
     if !listen::WORKS {
         return Err(not_found());
     }
-    Ok(upgrade.max_message_size(1 << 10).on_upgrade(move |socket| deck.play_for(socket)))
+    if !is_own_page(&asked) {
+        return Err(StatusCode::FORBIDDEN.into_response());
+    }
+    Ok(upgrade.max_message_size(1 << 10).on_upgrade(move |socket| deck.play_for(socket, link)))
 }
 
 async fn icon(deck: &Deck, id: String, draw: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) -> Answer {
@@ -1488,13 +1561,13 @@ async fn cover_image(State(deck): Shared, UrlPath((key, name)): UrlPath<(String,
 
 /// One of the person's own videos, or with .jpg a still from it.
 async fn video_file(State(deck): Shared, UrlPath((key, name)): UrlPath<(String, String)>, asked: HeaderMap) -> Answer {
-    deck.from_phone(&key)?;
+    let link = deck.from_phone(&key)?;
     let id = name.strip_suffix(".jpg");
     let known = deck.now().videos.iter().find(|video| video.id == id.unwrap_or(&name)).cloned();
     let video = known.ok_or_else(not_found)?;
     if id.is_none() {
         let part = asked.get(header::RANGE).and_then(|range| range.to_str().ok());
-        return Ok(videos::serve(video, part).await);
+        return Ok(videos::serve(video, part, link).await);
     }
     let still = deck.films.run(move || Ok(pc::video_picture(&video.path))).await.unwrap_or(None);
     let headers = [(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=86400")];
@@ -1531,7 +1604,7 @@ impl Site {
     async fn open(deck: Arc<Deck>, address: Ipv4Addr) -> std::io::Result<Self> {
         let listener = TcpListener::bind((address, deck.port)).await?;
         let (open, watching) = watch::channel(());
-        let door = Door { listener, watching };
+        let door = Door { listener, watching, guests: Default::default() };
         let service = deck.router().into_make_service_with_connect_info::<Peer>();
         let task = tokio::spawn(async move {
             let _ = axum::serve(door, service).await;
@@ -1548,6 +1621,68 @@ impl Site {
 struct Door {
     listener: TcpListener,
     watching: watch::Receiver<()>,
+    guests: Arc<Guests>,
+}
+
+/// A phone needs about ten. More than this only helps someone who wants to be in the way.
+const MOST: usize = 100;
+const MOST_FROM_ONE: usize = 30;
+/// How long someone may take to ask for something, and how long a connection may be silent after that.
+const TO_ASK: Duration = if cfg!(test) { Duration::from_millis(400) } else { Duration::from_secs(20) };
+const TO_GO_ON: Duration = if cfg!(test) { Duration::from_millis(800) } else { Duration::from_secs(90) };
+
+/// How many connections there are from each device.
+#[derive(Default)]
+struct Guests(Mutex<HashMap<IpAddr, usize>>);
+
+impl Guests {
+    /// None if there are too many already.
+    fn let_in(self: &Arc<Self>, from: IpAddr) -> Option<Guest> {
+        let mut all = self.0.lock().unwrap();
+        if all.values().sum::<usize>() >= MOST || all.get(&from).is_some_and(|many| *many >= MOST_FROM_ONE) {
+            return None;
+        }
+        *all.entry(from).or_default() += 1;
+        Some(Guest { all: self.clone(), from, came: Instant::now(), was_active: None, still_takes: false, wake: Box::pin(sleep(TO_ASK)) })
+    }
+}
+
+/// One connection of another device.
+struct Guest {
+    all: Arc<Guests>,
+    from: IpAddr,
+    came: Instant,
+    /// Since the first answer.
+    was_active: Option<Instant>,
+    /// It hasn't taken all of the answer yet, as with a paused video.
+    still_takes: bool,
+    wake: Pin<Box<tokio::time::Sleep>>,
+}
+
+impl Guest {
+    fn has_overstayed(&mut self, context: &mut Context) -> bool {
+        while self.wake.as_mut().poll(context).is_ready() {
+            let since = if self.still_takes { Some(Instant::now()) } else { self.was_active };
+            let end = since.map_or(self.came + TO_ASK, |at| at + TO_GO_ON);
+            if end <= Instant::now() {
+                return true;
+            }
+            self.wake.as_mut().reset(end.into());
+        }
+        false
+    }
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        let mut all = self.all.0.lock().unwrap();
+        if let Some(many) = all.get_mut(&self.from) {
+            *many -= 1;
+            if *many == 0 {
+                all.remove(&self.from);
+            }
+        }
+    }
 }
 
 /// Only home networks and hotspots use these, so nobody from the internet gets in.
@@ -1563,10 +1698,18 @@ impl Listener for Door {
         loop {
             match self.listener.accept().await {
                 Ok((stream, from)) if is_nearby(from.ip()) => {
+                    // Programs on the laptop itself may take all the time they need.
+                    let guest = match from.ip() {
+                        IpAddr::V4(Ipv4Addr::LOCALHOST) => None,
+                        other => match self.guests.let_in(other) {
+                            None => continue,
+                            guest => guest,
+                        },
+                    };
                     let _ = stream.set_nodelay(true);
                     let mut watching = self.watching.clone();
                     let cut = Box::pin(async move { while watching.changed().await.is_ok() {} });
-                    return (Line { stream, cut: Some(cut) }, from);
+                    return (Line { stream, cut: Some(cut), guest }, from);
                 }
                 Ok(_) => {}
                 Err(_) => sleep(Duration::from_millis(500)).await,
@@ -1584,31 +1727,54 @@ struct Line {
     stream: TcpStream,
     /// Finishes when the site closes. None once it has.
     cut: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+    /// None for the laptop itself.
+    guest: Option<Guest>,
 }
 
 impl Line {
     fn check(&mut self, context: &mut Context) -> std::io::Result<()> {
         if let Some(cut) = &mut self.cut
             && cut.as_mut().poll(context).is_pending()
+            && !self.guest.as_mut().is_some_and(|guest| guest.has_overstayed(context))
         {
             return Ok(());
         }
         self.cut = None;
         Err(std::io::ErrorKind::ConnectionAborted.into())
     }
+
+    /// Something went through. Before the first answer, only asking for something counts.
+    fn goes_on(&mut self, is_answer: bool) {
+        if let Some(guest) = &mut self.guest
+            && (is_answer || guest.was_active.is_some())
+        {
+            guest.was_active = Some(Instant::now());
+        }
+    }
 }
 
 impl AsyncRead for Line {
     fn poll_read(mut self: Pin<&mut Self>, context: &mut Context, buffer: &mut ReadBuf) -> Poll<std::io::Result<()>> {
         self.check(context)?;
-        Pin::new(&mut self.stream).poll_read(context, buffer)
+        let read = Pin::new(&mut self.stream).poll_read(context, buffer);
+        if read.is_ready() {
+            self.goes_on(false);
+        }
+        read
     }
 }
 
 impl AsyncWrite for Line {
     fn poll_write(mut self: Pin<&mut Self>, context: &mut Context, data: &[u8]) -> Poll<std::io::Result<usize>> {
         self.check(context)?;
-        Pin::new(&mut self.stream).poll_write(context, data)
+        let written = Pin::new(&mut self.stream).poll_write(context, data);
+        if let Some(guest) = &mut self.guest {
+            guest.still_takes = written.is_pending();
+        }
+        if written.is_ready() {
+            self.goes_on(true);
+        }
+        written
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context) -> Poll<std::io::Result<()>> {
@@ -1678,7 +1844,7 @@ mod tests {
 
     /// Connects as a phone, and waits until it has been told how things are. That can take a while on a busy computer.
     async fn phone(deck: &Deck) -> TcpStream {
-        let (mut stream, mut heard) = ask(HOME, deck, &format!("/{}/ws", deck.key), SOCKET).await.unwrap();
+        let (mut stream, mut heard) = ask(HOME, deck, &format!("/{}/ws", deck.key()), SOCKET).await.unwrap();
         assert!(heard.starts_with("HTTP/1.1 101"), "{heard}");
         let mut part = vec![0; 65536];
         while !heard.contains(r#""t":"state""#) {
@@ -1704,7 +1870,7 @@ mod tests {
         deck.approve("home", true);
         deck.follow(vec![network("home", HOME)]).await;
         let found = videos::find(std::slice::from_ref(&deck.home));
-        let film = format!("/{}/video/{}", deck.key, found[0].id);
+        let film = format!("/{}/video/{}", deck.key(), found[0].id);
         let get = async |path: &str, more: &str| ask(HOME, &deck, path, more).await.unwrap().1;
         assert!(get(&film, "").await.starts_with("HTTP/1.1 404"), "nobody was told about it yet");
         deck.now().videos = found;
@@ -1713,16 +1879,96 @@ mod tests {
         assert!(part.contains("content-length: 3") && part.contains("video/mp4"), "{part}");
         assert!(get(&film, "Range: bytes=256-\r\n").await.starts_with("HTTP/1.1 416"));
         assert!(get(&film, "").await.contains("content-length: 256"));
-        let wrong = format!("/{}/video/{}", "x".repeat(deck.key.len()), deck.now().videos[0].id);
+        let wrong = format!("/{}/video/{}", "x".repeat(deck.key().len()), deck.now().videos[0].id);
         assert!(get(&wrong, "").await.starts_with("HTTP/1.1 404"));
         deck.follow(vec![]).await;
         done(deck);
     }
 
     #[tokio::test]
+    async fn a_new_link_cuts_off_everyone_with_the_old_one() {
+        let deck = deck(18779);
+        std::fs::write(deck.home.join("Trip.mp4"), vec![7; 30 << 20]).unwrap();
+        deck.follow(vec![network("home", HOME)]).await;
+        deck.approve("home", true);
+        deck.follow(vec![network("home", HOME)]).await;
+        let old = deck.key();
+        deck.now().videos = videos::find(std::slice::from_ref(&deck.home));
+        let film = format!("/{old}/video/{}", deck.now().videos[0].id);
+        let mut watching = TcpStream::connect((HOME, deck.port)).await.unwrap();
+        watching.write_all(format!("GET {film} HTTP/1.1\r\nHost: deck\r\n\r\n").as_bytes()).await.unwrap();
+        let mut connected = phone(&deck).await;
+        deck.renew_link();
+        assert!(deck.key() != old && deck.key().len() == 14 && deck.phone_url().contains(&deck.key()));
+        assert_eq!(load_key(&deck.home.join("data")).unwrap(), deck.key());
+        assert!(is_cut(&mut connected).await && is_cut(&mut watching).await);
+        for path in [format!("/{old}/"), film] {
+            assert!(ask(HOME, &deck, &path, "").await.unwrap().1.starts_with("HTTP/1.1 404"));
+        }
+        assert!(ask(HOME, &deck, &format!("/{old}/ws"), SOCKET).await.unwrap().1.starts_with("HTTP/1.1 404"));
+        phone(&deck).await;
+        deck.follow(vec![]).await;
+        done(deck);
+    }
+
+    #[tokio::test]
+    async fn only_our_own_page_gets_a_socket() {
+        let deck = deck(18777);
+        let site = Site::open(deck.clone(), HOME).await.unwrap();
+        let path = format!("/{}/ws", deck.key());
+        let try_as = async |origin: &str| ask(HOME, &deck, &path, &format!("{SOCKET}Origin: {origin}\r\n")).await.unwrap().1[9..12].to_string();
+        assert_eq!(try_as("http://deck").await, "101");
+        for other in ["http://evil.example", "https://deck", "http://deck:1", "null"] {
+            assert_eq!(try_as(other).await, "403", "{other}");
+        }
+        // The page's own scripts run, and no others. Each time with another number.
+        let page = async || ask(HOME, &deck, &format!("/{}/", deck.key()), "").await.unwrap().1;
+        let number = |page: &str| page.split_once("script-src 'nonce-").unwrap().1.split_once('\'').unwrap().0.to_string();
+        let (one, other) = (page().await, page().await);
+        assert!(one.matches("<script").count() == 2 && one.matches(&format!("<script nonce=\"{}\">", number(&one))).count() == 2);
+        assert_ne!(number(&one), number(&other));
+        site.close().await;
+        done(deck);
+    }
+
+    #[tokio::test]
+    async fn nobody_can_keep_others_out() {
+        let deck = deck(18778);
+        let site = Site::open(deck.clone(), HOME).await.unwrap();
+        let come = async |last: u8| {
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            socket.bind((Ipv4Addr::new(127, 0, 0, last), 0).into()).unwrap();
+            socket.connect((HOME, deck.port).into()).await.unwrap()
+        };
+        // From one device, only so many at once.
+        let mut many = Vec::new();
+        for _ in 0..MOST_FROM_ONE + 1 {
+            many.push(come(50).await);
+        }
+        assert!(is_cut(&mut many.pop().unwrap()).await, "one too many");
+        // Someone else still gets in, and is answered.
+        let mut other = come(51).await;
+        other.write_all(b"GET / HTTP/1.1\r\nHost: deck\r\n\r\n").await.unwrap();
+        let mut part = vec![0; 4096];
+        assert!(timeout(Duration::from_secs(2), other.read(&mut part)).await.unwrap().unwrap() > 0);
+        // Who asks for nothing has to go, and so does who stays without a word. That makes room again.
+        assert!(is_cut(&mut many[0]).await && is_cut(&mut many[MOST_FROM_ONE - 1]).await);
+        assert!(is_cut(&mut other).await);
+        drop(many);
+        let mut again = come(50).await;
+        again.write_all(b"GET / HTTP/1.1\r\nHost: deck\r\n\r\n").await.unwrap();
+        assert!(timeout(Duration::from_secs(2), again.read(&mut part)).await.unwrap().unwrap() > 0);
+        // Programs on the laptop may take their time, as coding agents do.
+        let mut own = TcpStream::connect((HOME, deck.port)).await.unwrap();
+        assert!(!is_cut(&mut own).await);
+        site.close().await;
+        done(deck);
+    }
+
+    #[tokio::test]
     async fn only_approved_networks_can_reach_it() {
         let deck = deck(18766);
-        let page = format!("/{}/", deck.key);
+        let page = format!("/{}/", deck.key());
         // Not approved: nothing is listening at all.
         deck.follow(vec![network("home", HOME)]).await;
         assert!(ask(HOME, &deck, &page, "").await.is_none());
@@ -1853,7 +2099,7 @@ mod tests {
     async fn the_link_is_the_only_way_in() {
         let deck = deck(18767);
         let site = Site::open(deck.clone(), Ipv4Addr::LOCALHOST).await.unwrap();
-        let key = deck.key.clone();
+        let key = deck.key();
         let nearly = format!("{}{}", &key[..13], if key.ends_with('a') { 'b' } else { 'a' });
         let longer = format!("{key}a");
         for wrong in [nearly.as_str(), longer.as_str(), &key[..13], "x", &key.to_uppercase()] {
@@ -1886,8 +2132,8 @@ mod tests {
     #[test]
     fn a_key_is_made_once_and_kept() {
         let deck = deck(18768);
-        assert!(deck.key.len() == 14 && deck.key.bytes().all(|letter| KEY_LETTERS.contains(&letter)));
-        assert_eq!(load_key(&deck.home.join("data")).unwrap(), deck.key);
+        assert!(deck.key().len() == 14 && deck.key().bytes().all(|letter| KEY_LETTERS.contains(&letter)));
+        assert_eq!(load_key(&deck.home.join("data")).unwrap(), deck.key());
         done(deck);
     }
 }

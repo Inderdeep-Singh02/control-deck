@@ -341,6 +341,8 @@ struct Window {
     refused: Arc<AtomicBool>,
     /// How many were connected when "Add another device" was clicked.
     add_another: Option<usize>,
+    /// They clicked "New link" and haven't said yet whether they mean it.
+    renewing: bool,
     all_networks: bool,
     copied: Option<std::time::Instant>,
     pair: Pair,
@@ -373,6 +375,7 @@ enum Moment {
     NewNetwork(NetworkRow),
     Firewall,
     Access,
+    NewLink,
     Scan,
     Connected(usize),
 }
@@ -401,6 +404,7 @@ impl Moment {
             Self::NewNetwork(network) => format!("Is \"{}\" your network?", network.name),
             Self::Firewall => "Let your phone in".into(),
             Self::Access => "Let your phone press keys".into(),
+            Self::NewLink => "Make a new link?".into(),
             Self::Scan => "Scan with your phone or tablet".into(),
             Self::Connected(1) => "Connected".into(),
             Self::Connected(many) => format!("{many} devices connected"),
@@ -420,7 +424,8 @@ impl Window {
             Moment::Connected(_) => Mood::Joined,
             _ => Mood::Off,
         };
-        let scanning = matches!(moment, Moment::Scan) || self.add_another.is_some();
+        let add_another = self.add_another.is_some() && !matches!(moment, Moment::NewLink);
+        let scanning = matches!(moment, Moment::Scan) || add_another;
         let open = ui.ctx().animate_bool_with_time(ui.scope_id().with("code"), scanning, if self.lively { 0.35 } else { 0.0 });
         let open = open * open * (3.0 - 2.0 * open);
         let room = ui.available_height();
@@ -440,7 +445,7 @@ impl Window {
         self.pair.paint(ui.painter(), space, mood, time, awake);
         ui.add_space(lerp(22.0..=12.0, open));
 
-        let title = if self.add_another.is_some() { Moment::Scan.title() } else { moment.title() };
+        let title = if add_another { Moment::Scan.title() } else { moment.title() };
         if self.title.0 != title {
             self.title = (title, time);
             self.stirred = time;
@@ -507,6 +512,20 @@ impl Window {
                 }
                 self.later = text_button(ui, "Later", MUTED, "Later".into()).clicked();
             }
+            Moment::NewLink => {
+                ui.vertical_centered(|ui| {
+                    narrow(ui);
+                    quiet(ui, "The old one stops working at once. Every phone and tablet has to scan the new code.", MUTED);
+                });
+                ui.add_space(8.0);
+                if main_button(ui, "Make a new link", true) {
+                    wish(Wish::NewLink);
+                    (self.renewing, self.add_another, self.copied) = (false, None, None);
+                }
+                if text_button(ui, "Cancel", MUTED, "Cancel".into()).clicked() {
+                    self.renewing = false;
+                }
+            }
             Moment::Scan | Moment::Connected(_) => {
                 ui.add_space(4.0);
                 if let Some(problem) = &now.deck_problem {
@@ -517,23 +536,47 @@ impl Window {
                         self.add_another = ui.button("Add another device").clicked().then_some(*many);
                     }
                     (Moment::Connected(_), Some(_)) => {
-                        if ui.button("Cancel").clicked() {
-                            self.add_another = None;
-                        }
+                        let done = |me: &mut Self, ui: &mut Ui| {
+                            if ui.button("Cancel").clicked() {
+                                me.add_another = None;
+                            }
+                        };
+                        self.with_new_link(ui, "Cancel", done);
                     }
-                    _ => self.copy_link(ui, &now.url),
+                    _ => {
+                        let text = self.copy_text();
+                        self.with_new_link(ui, text, |me, ui| me.copy_link(ui, &now.url));
+                    }
                 }
             }
         }
     }
 
-    fn copy_link(&mut self, ui: &mut Ui, url: &str) {
+    /// A button that says `text`, and next to it "New link", both in the middle.
+    fn with_new_link(&mut self, ui: &mut Ui, text: &str, button: impl FnOnce(&mut Self, &mut Ui)) {
+        const NEW: &str = "New link";
+        let wide = |text: &str, size: f32| {
+            ui.painter().layout_no_wrap(text.into(), FontId::proportional(size), TEXT).size().x + 2.0 * ui.spacing().button_padding.x
+        };
+        let size = vec2(wide(text, 14.0) + ui.spacing().item_spacing.x + wide(NEW, 13.5), 32.0);
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+            button(self, ui);
+            let new = text_button(ui, NEW, MUTED, NEW.into());
+            self.renewing |= new.on_hover_text("For when somebody else may have this one").clicked();
+        });
+    }
+
+    fn copy_text(&self) -> &'static str {
         let fresh = self.copied.is_some_and(|at| at.elapsed().as_secs() < 4);
-        if ui.button(if fresh { "Copied. Keep it private" } else { "Copy link" }).clicked() {
+        if fresh { "Copied. Keep it private" } else { "Copy link" }
+    }
+
+    fn copy_link(&mut self, ui: &mut Ui, url: &str) {
+        if ui.button(self.copy_text()).clicked() {
             ui.ctx().copy_text(url.into());
             self.copied = Some(std::time::Instant::now());
         }
-        if fresh {
+        if self.copied.is_some_and(|at| at.elapsed().as_secs() < 5) {
             ui.ctx().request_repaint_after_secs(0.5);
         }
     }
@@ -704,9 +747,15 @@ impl eframe::App for Window {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let now = self.now.lock().unwrap().clone();
-        let moment = Moment::of(&now, self.later);
+        let moment = match Moment::of(&now, self.later) {
+            Moment::Scan | Moment::Connected(_) if self.renewing => Moment::NewLink,
+            moment => {
+                self.renewing = false;
+                moment
+            }
+        };
         // The code goes away by itself once the new device is in.
-        self.add_another = self.add_another.filter(|&then| matches!(moment, Moment::Connected(many) if many <= then));
+        self.add_another = self.add_another.filter(|&then| matches!(moment, Moment::NewLink) || matches!(moment, Moment::Connected(many) if many <= then));
         let panel = egui::CentralPanel::default().frame(Frame::new().fill(BACK).inner_margin(Margin::same(16)));
         if let Some((editor, before)) = &mut self.editor {
             let stay = panel.show(ui, |ui| editor.show(ui, &now)).inner;
@@ -775,6 +824,7 @@ pub fn run(title: &str, icon: &[u8]) {
             asking: Default::default(),
             refused: Default::default(),
             add_another: None,
+            renewing: false,
             all_networks: false,
             copied: None,
             pair: Pair::default(),

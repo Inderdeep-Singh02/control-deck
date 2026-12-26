@@ -13,7 +13,7 @@ jobs:
     runs-on: macos-latest # macos-15-intel is free more often, but needs about seven times as long
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Addresses the tests pretend to be networks
         run: |
           sudo ifconfig lo0 alias 127.0.0.2
@@ -31,7 +31,7 @@ jobs:
           cat "$RUNNER_TEMP/out.txt" "$home/data/log.txt"
           pgrep -f -- --window
           sudo screencapture -x target/mac/screen.png || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Sidelap for Mac
           path: |
