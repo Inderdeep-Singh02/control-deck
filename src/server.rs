@@ -39,6 +39,7 @@ use crate::fault::{Done, Fault, say};
 use crate::networks::{Approved, Network};
 use crate::sessions::Places;
 use crate::themes::THEMES;
+use crate::usage::{self, Usage};
 use crate::videos::{self, Video};
 use crate::worker::Worker;
 use crate::{answers, controls, firewall, here, host, media, open_apps, pc, replies, sound, stats, wallpaper};
@@ -83,12 +84,15 @@ pub struct Deck {
     coding: Arc<Places>,
     /// The coding agents that can ask us.
     agents: answers::Agents,
+    /// How much of their limits they have used.
+    usage: Arc<Usage>,
     now: Mutex<Now>,
     /// A second tap on Call waits for the first to finish.
     call_turn: tokio::sync::Mutex<()>,
     /// Where phones can reach us: (address, network ID).
     sites: tokio::sync::Mutex<HashMap<(Ipv4Addr, String), Site>>,
     look_again: Notify,
+    count_again: Notify,
     /// Numbers for phones and questions. They start from the time, so that a phone that still shows a question
     /// from before a restart can never answer another one with it.
     next: AtomicU64,
@@ -117,6 +121,9 @@ struct Now {
     /// What to put back when the call ends.
     call: Option<Call>,
     measuring: bool,
+    /// What phones were last told about the agents' limits.
+    used: Value,
+    counting: bool,
     approved: Approved,
     networks: Vec<Network>,
     /// The firewall has no rule for us yet.
@@ -132,6 +139,8 @@ struct Now {
 struct Phone {
     out: mpsc::Sender<Message>,
     stats: bool,
+    /// It shows how much of the agents' limits is used.
+    usage: bool,
     holding: bool,
 }
 
@@ -204,6 +213,7 @@ impl Deck {
             typist: Worker::start("typist", pc::prepare_thread),
             coding: Arc::new(Places::usual()),
             agents: answers::Agents::usual(port),
+            usage: Default::default(),
             now: Mutex::new(Now {
                 phones: HashMap::new(),
                 questions: Vec::new(),
@@ -220,6 +230,8 @@ impl Deck {
                 wanted: HashMap::new(),
                 call: None,
                 measuring: false,
+                used: Value::Null,
+                counting: false,
                 approved: Approved::open(&data.join("networks.json")),
                 networks: Vec::new(),
                 blocked: false,
@@ -230,6 +242,7 @@ impl Deck {
             call_turn: Default::default(),
             sites: Default::default(),
             look_again: Notify::new(),
+            count_again: Notify::new(),
             next: AtomicU64::new(since_1970()),
             home,
         };
@@ -418,6 +431,32 @@ impl Deck {
         self.now().measuring = false;
         let _ = self.meter.run(stats::stop).await;
         result
+    }
+
+    /// Runs only while a phone shows how much of the agents' limits is used.
+    async fn count(&self) -> Done {
+        if std::mem::replace(&mut self.now().counting, true) {
+            return Ok(());
+        }
+        while self.now().phones.values().any(|phone| phone.usage) {
+            let (usage, coding, folder) = (self.usage.clone(), self.coding.clone(), self.home.join("data"));
+            let used = tokio::task::spawn_blocking(move || usage.read(&coding, &folder)).await.unwrap_or_default();
+            if std::mem::replace(&mut self.now().used, used.clone()) != used {
+                self.broadcast(&used, false);
+            }
+            let _ = timeout(Duration::from_secs(30), self.count_again.notified()).await;
+        }
+        self.now().counting = false;
+        Ok(())
+    }
+
+    async fn sign_in(&self) -> Done {
+        let folder = self.home.join("data");
+        log("a phone asked for Claude Code's sign-in");
+        let done = tokio::task::spawn_blocking(move || usage::sign_in(&folder)).await;
+        self.usage.forget();
+        self.count_again.notify_one();
+        done.unwrap_or(Ok(()))
     }
 
     /// Keeps phones in step with changes made on the laptop itself.
@@ -1046,6 +1085,21 @@ impl Deck {
                     self.start(phone, async move { deck.measure().await });
                 }
             }
+            "usage" => {
+                let on = message["on"].as_bool()?;
+                self.now().phones.get_mut(&phone)?.usage = on;
+                if on {
+                    let known = self.now().used.clone();
+                    if !known.is_null() {
+                        self.tell(phone, &known);
+                    }
+                    self.start(phone, async move { deck.count().await });
+                }
+            }
+            "signin" => {
+                self.tell(phone, &json!({"t": "note", "text": "Sign in on the laptop."}));
+                self.start(phone, async move { deck.sign_in().await });
+            }
             "move" => self.report(phone, pc::move_mouse(number("x")?, number("y")?)),
             "scroll" => self.report(phone, pc::scroll(number("x")?, number("y")?)),
             "click" => match message["b"].as_str()? {
@@ -1084,7 +1138,7 @@ impl Deck {
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (out, mut outgoing) = mpsc::channel(64);
-        self.now().phones.insert(id, Phone { out, stats: false, holding: false });
+        self.now().phones.insert(id, Phone { out, stats: false, usage: false, holding: false });
         self.get_asked();
         self.tell(id, &self.questions_message());
         log(format!("phone connected from {from}"));
@@ -1645,7 +1699,7 @@ mod tests {
             assert!(heard(send(wrong).await).await.starts_with("HTTP/1.1 404"));
         }
         let (out, mut told) = mpsc::channel(64);
-        deck.now().phones.insert(7, Phone { out, stats: false, holding: false });
+        deck.now().phones.insert(7, Phone { out, stats: false, usage: false, holding: false });
         let asking = send(json).await;
         until(1).await;
         let Some(Message::Text(news)) = told.recv().await else { panic!("the phone was not told") };
@@ -1673,7 +1727,7 @@ mod tests {
         assert!(heard(ask("/codex", json).await).await.contains("content-length: 0"));
         assert!(before.elapsed() < Duration::from_secs(1));
         let (out, _told) = mpsc::channel(64);
-        deck.now().phones.insert(8, Phone { out, stats: false, holding: false });
+        deck.now().phones.insert(8, Phone { out, stats: false, usage: false, holding: false });
         let asking = ask("/codex", json).await;
         until(1).await;
         let card = deck.now().questions[0].card.clone();

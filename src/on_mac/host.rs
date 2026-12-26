@@ -288,6 +288,10 @@ pub fn bring_to_front(process: u32) {
 /// The window comes forward by itself when it opens.
 pub fn allow_in_front(_process: u32) {}
 
+pub fn with_console(command: &mut Command) -> &mut Command {
+    command
+}
+
 pub fn without_console(command: &mut Command) -> &mut Command {
     command
 }

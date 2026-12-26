@@ -231,6 +231,12 @@ pub fn without_console(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NO_WINDOW)
 }
 
+/// In a console window of its own, for something the person has to answer there.
+pub fn with_console(command: &mut Command) -> &mut Command {
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    command.creation_flags(CREATE_NEW_CONSOLE)
+}
+
 /// Whether Windows' "Animation effects" setting is on.
 pub fn animations_on() -> bool {
     let mut on = BOOL(1);

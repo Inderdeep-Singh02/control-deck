@@ -100,6 +100,7 @@ pub struct Card {
 pub const CARDS: &[Card] = &[
     Card { id: "music", label: "Now playing", icon: "note" },
     Card { id: "sessions", label: "Coding sessions", icon: "code" },
+    Card { id: "usage", label: "AI usage", icon: "gauge" },
     Card { id: "volume", label: "Volume", icon: "sound" },
     Card { id: "brightness", label: "Brightness", icon: "sun" },
     Card { id: "clock", label: "Clock", icon: "clock" },

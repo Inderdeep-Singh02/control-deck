@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::answers::Agent;
-use crate::{open_apps, replies};
+use crate::{open_apps, replies, usage};
 
 /// Codex says nothing about closed sessions, so they disappear after this long.
 const CODEX_REMEMBERS: Duration = Duration::from_secs(3 * 60 * 60);
@@ -178,8 +178,8 @@ impl Places {
         self.notes().filter_map(|note| claude_session(&note)).collect()
     }
 
-    fn codex(&self) -> Vec<Value> {
-        let mut found = Vec::new();
+    /// Those of the last few days, the newest first.
+    pub fn codex_logs(&self) -> Vec<PathBuf> {
         // One folder per day, inside the month's, inside the year's.
         let newest = |folder: PathBuf, many: usize| -> Vec<PathBuf> {
             let mut inside: Vec<_> = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
@@ -192,22 +192,25 @@ impl Places {
                 days.extend(newest(month, 2));
             }
         }
+        days.into_iter().flat_map(|day| newest(day, 40)).collect()
+    }
+
+    fn codex(&self) -> Vec<Value> {
+        let mut found = Vec::new();
         let mut entries = self.entries.lock().unwrap();
         let known = std::mem::take(&mut *entries);
-        for day in days {
-            for path in newest(day, 40) {
-                let Ok(file) = fs::metadata(&path) else { continue };
-                // While Codex has the file open, Windows can leave the date on it as it was.
-                let entry = match known.get(&path) {
-                    Some((length, at)) if *length == file.len() => *at,
-                    _ => last_entry(&path),
-                };
-                entries.insert(path.clone(), (file.len(), entry));
-                let changed = file.modified().ok().max(entry);
-                let quiet = changed.and_then(|at| at.elapsed().ok()).unwrap_or_default();
-                if quiet < CODEX_REMEMBERS {
-                    found.extend(codex_session(&path, quiet));
-                }
+        for path in self.codex_logs() {
+            let Ok(file) = fs::metadata(&path) else { continue };
+            // While Codex has the file open, Windows can leave the date on it as it was.
+            let entry = match known.get(&path) {
+                Some((length, at)) if *length == file.len() => *at,
+                _ => last_entry(&path),
+            };
+            entries.insert(path.clone(), (file.len(), entry));
+            let changed = file.modified().ok().max(entry);
+            let quiet = changed.and_then(|at| at.elapsed().ok()).unwrap_or_default();
+            if quiet < CODEX_REMEMBERS {
+                found.extend(codex_session(&path, quiet));
             }
         }
         found
@@ -324,6 +327,9 @@ fn claude_session(note: &Value) -> Option<Value> {
         return None;
     }
     let pid = note["pid"].as_u64()? as u32;
+    if usage::is_ours(pid) {
+        return None;
+    }
     let started = note["procStart"].as_str().and_then(|start| start.parse().ok());
     if !open_apps::is_running(pid, started) {
         return None;
@@ -356,19 +362,24 @@ fn reason(waiting_for: &str) -> &'static str {
     }
 }
 
-/// When the last entry of a log was written, as it says itself.
-fn last_entry(path: &Path) -> Option<SystemTime> {
+/// The last few entries of a log. The first of them may be cut.
+pub fn end_of(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let length = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(length.saturating_sub(TAIL))).ok()?;
     let mut end = Vec::new();
     file.take(TAIL).read_to_end(&mut end).ok()?;
+    Some(String::from_utf8_lossy(&end).into_owned())
+}
+
+/// When the last entry of a log was written, as it says itself.
+fn last_entry(path: &Path) -> Option<SystemTime> {
     let start = "{\"timestamp\":\"";
-    String::from_utf8_lossy(&end).lines().rev().find_map(|line| moment(line.strip_prefix(start)?.split('"').next()?))
+    end_of(path)?.lines().rev().find_map(|line| moment(line.strip_prefix(start)?.split('"').next()?))
 }
 
 /// "2026-12-25T18:45:31.123Z" as a moment.
-fn moment(text: &str) -> Option<SystemTime> {
+pub fn moment(text: &str) -> Option<SystemTime> {
     let (day, time) = text.strip_suffix('Z')?.split_once('T')?;
     let numbers = |text: &str, between| text.split(between).map(|part| part.parse().ok()).collect::<Option<Vec<u64>>>();
     let [year, month @ 1..=12, day @ 1..=31] = numbers(day, '-')?[..] else { return None };
@@ -380,15 +391,10 @@ fn moment(text: &str) -> Option<SystemTime> {
 }
 
 fn codex_session(path: &Path, quiet: Duration) -> Option<Value> {
-    let mut file = File::open(path).ok()?;
     let mut first = String::new();
-    BufReader::new((&mut file).take(TAIL)).read_line(&mut first).ok()?;
+    BufReader::new(File::open(path).ok()?.take(TAIL)).read_line(&mut first).ok()?;
     let about = serde_json::from_str::<Value>(&first).ok()?["payload"].take();
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(TAIL))).ok()?;
-    let mut end = Vec::new();
-    file.take(TAIL).read_to_end(&mut end).ok()?;
-    let end = String::from_utf8_lossy(&end);
+    let end = end_of(path)?;
     // The last time it began or finished something. Nothing else in the log is looked at.
     let turn = end.lines().rev().filter(|line| line.contains("\"event_msg\"")).find_map(|line| {
         match serde_json::from_str::<Value>(line).ok()?["payload"]["type"].as_str()? {

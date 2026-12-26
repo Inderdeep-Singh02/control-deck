@@ -25,9 +25,10 @@ pub enum Action {
 pub const KINDS: [&str; 6] = ["do", "keys", "app", "open", "text", "card"];
 const DOES: [&str; 7] = ["play", "next", "previous", "mute", "mic", "lock", "call"];
 /// (what it is called, its usual size, its smallest)
-const CARDS: [(&str, Size, Size); 11] = [
+const CARDS: [(&str, Size, Size); 12] = [
     ("music", (4, 2), (2, 1)),
     ("sessions", (4, 2), (2, 1)),
+    ("usage", (4, 1), (2, 1)),
     ("volume", (2, 1), (2, 1)),
     ("brightness", (2, 1), (2, 1)),
     ("clock", (2, 1), (2, 1)),
