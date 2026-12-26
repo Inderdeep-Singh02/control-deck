@@ -937,6 +937,7 @@ function showDeck(message) {
   }));
   for (const page of pages()) sizes.observe(page.querySelector('.keys'));
   pageNow = Math.min(pageNow, message.pages.length - 1);
+  follow.page = state.page ?? null; follow.turning = false;
   backToPage(); fitKeys(); showState(state);
 }
 
@@ -979,11 +980,36 @@ function makeKey(button, id) {
 
 $('pages').addEventListener('scroll', () => {
   const now = Math.round($('pages').scrollLeft / Math.max(1, $('pages').clientWidth));
-  if (now === pageNow || !pages()[now]) return;
+  if (now === pageNow) follow.turning = false;
+  if (now === pageNow || !pages()[now] || follow.turning) return;
   pageNow = now;
-  try { localStorage.setItem('page', now); } catch {}
+  // A page that came up by itself is not where the person was.
+  if (now !== follow.page) try { localStorage.setItem('page', now); } catch {}
   markDot(); wantStats();
 }, { passive: true });
+// A page can belong to an app: it comes up when that app does on the laptop, and goes when it goes. Only once
+// each time, so whoever swipes away from it stays there.
+const follow = {
+  page: null, back: 0, turning: false,
+  now() {
+    const page = state.page ?? null, isHere = this.page !== null && pageNow === this.page;
+    if (page === this.page || this.held) return;
+    this.page = page;
+    if (page === null) return isHere && this.turn(this.back);
+    if (!isHere) this.back = pageNow;
+    this.turn(page);
+  },
+  turn(to) {
+    if (to === pageNow || !pages()[to]) return;
+    pageNow = to; markDot(); wantStats();
+    if ($('deck').hidden) return;
+    this.turning = true;
+    $('pages').scrollTo({ left: to * $('pages').clientWidth, behavior: 'smooth' });
+  },
+  // Never under someone's finger.
+  hold(event) { this.held = event.touches.length > 0; if (this.held) this.turning = false; else this.now(); },
+};
+for (const name of ['touchstart', 'touchend', 'touchcancel']) addEventListener(name, event => follow.hold(event), { passive: true });
 const markDot = () => [...$('dots').children].forEach((dot, index) => dot.setAttribute('aria-selected', index === pageNow));
 function backToPage() { $('pages').scrollLeft = pageNow * $('pages').clientWidth; markDot(); }
 try { pageNow = Math.max(0, +localStorage.getItem('page') || 0); } catch {}
@@ -1085,7 +1111,7 @@ function showState(message) {
     key.classList.toggle('live', !!call);
     key.setAttribute('aria-pressed', !!call);
   }
-  showOpen(state.open);
+  showOpen(state.open); follow.now();
   showOutputs(outputs, callsElsewhere);
   showCall(call);
   showApps(apps);

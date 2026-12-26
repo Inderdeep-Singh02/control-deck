@@ -38,6 +38,22 @@ pub fn read(on_deck: &[String]) -> Value {
     json!({"deck": deck, "others": others})
 }
 
+/// Which of these lists the app in front is on. None while that can't be said, such as while we are.
+pub fn in_front(lists: &[Vec<String>]) -> Option<Option<usize>> {
+    let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    if app.processIdentifier() == std::process::id() as i32 || app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+        return None;
+    }
+    let id = match app.bundleIdentifier() {
+        Some(id) => id.to_string(),
+        None => app.bundleURL()?.path()?.to_string(),
+    };
+    Some(lists.iter().position(|ids| ids.contains(&id)))
+}
+
+/// Macs are looked at once a second, which has to do.
+pub fn on_switch(_tell: impl Fn() + Send + Sync + 'static) {}
+
 /// For one of the others, by the ID that `read` gave it.
 pub fn to_front(id: &str) -> Done {
     match open().iter().find(|app| sound::offer_icon(&app.place) == id) {

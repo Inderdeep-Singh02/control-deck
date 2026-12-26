@@ -212,6 +212,7 @@ pub fn layouts(apps: &[App]) -> Vec<Layout> {
     };
     // Macs keep what is playing to themselves, so there the card has no song to show.
     let player = |size: &str, otherwise: &str| if cfg!(windows) { vec![card("music", size)] } else { keys(otherwise) };
+    let ids = |names: &[&str]| named(apps, names).into_iter().map(|app| app.id.clone()).collect::<Vec<_>>();
     let page = |name: &str, sliders: bool, parts: Vec<Vec<Value>>| crate::buttons::page(name, sliders, parts.concat());
 
     let main = |name: &str| {
@@ -224,8 +225,7 @@ pub fn layouts(apps: &[App]) -> Vec<Layout> {
         page("Code", false, vec![vec![card("sessions", "4x2")], tools, keys("copy paste snip switch")])
     };
     let shortcuts = || {
-        let names = "palette open-file find-all terminal comment format rename definition run breakpoint step save";
-        page("Shortcuts", false, vec![keys(names)])
+        page("Shortcuts", false, vec![keys(SHORTCUTS)])
     };
     let machine = || {
         let dials = ["processor", "memory", "graphics", "network"].map(|dial| card(dial, "2x2")).to_vec();
@@ -257,15 +257,12 @@ pub fn layouts(apps: &[App]) -> Vec<Layout> {
         ),
         layout(
             "Calls and slides",
-            "Mute with one tap. Swipe for your slides.",
+            "Mute with one tap. Slides come up with your slides app.",
             false,
             vec![
                 page("Calls", true, vec![keys("call mic sound screenshot switch lock"), these(CALLS, 6)]),
-                page("Slides", false, vec![
-                    vec![sized("next-slide", "2x2"), sized("slide-back", "2x2")],
-                    keys("start-slides end-slides black-screen sound"),
-                    these(PRESENTERS, 4),
-                ]),
+                // It comes up by itself once the slides do.
+                crate::buttons::page_with(page("Slides", false, vec![slides(), these(PRESENTERS, 4)]), &ids(PRESENTERS)),
             ],
         ),
         layout(
@@ -318,6 +315,40 @@ pub fn layouts(apps: &[App]) -> Vec<Layout> {
             vec![main("Home"), code(), shortcuts(), machine()],
         ),
     ]
+}
+
+/// What a page for this app starts with.
+pub fn buttons_for(app: &App) -> Vec<Value> {
+    let is_one = |names: &[&str]| !named(std::slice::from_ref(app), names).is_empty();
+    let keys = |names: &str| -> Vec<Value> {
+        let find = |id: &str| CONTROLS.iter().find(|control| control.id == id).map(Control::button);
+        names.split_whitespace().filter_map(find).collect()
+    };
+    if is_one(BROWSERS) {
+        keys("back forward refresh full-screen new-tab close-tab reopen-tab next-tab")
+    } else if is_one(PRESENTERS) {
+        slides()
+    } else if is_one(CALLS) {
+        keys("call mic sound screenshot")
+    } else if is_one(MUSIC) {
+        let player = if cfg!(windows) { vec![card("music", "4x4")] } else { keys("previous play next") };
+        [player, keys("sound full-video")].concat()
+    } else if is_one(EDITORS) {
+        keys(SHORTCUTS)
+    } else if is_one(ASSISTANTS) || is_one(TERMINALS) {
+        [vec![card("sessions", "4x2")], keys("yes stop earlier mode dictate paste snip switch")].concat()
+    } else {
+        keys("copy paste undo save snip close snap-left snap-right")
+    }
+}
+
+const SHORTCUTS: &str = "palette open-file find-all terminal comment format rename definition run breakpoint step save";
+
+fn slides() -> Vec<Value> {
+    let mut slides = vec![sized("next-slide", "2x2"), sized("slide-back", "2x2")];
+    let more = ["start-slides", "end-slides", "black-screen", "sound"];
+    slides.extend(more.iter().filter_map(|id| CONTROLS.iter().find(|control| control.id == *id)).map(Control::button));
+    slides
 }
 
 /// A control that is larger than usual.
@@ -380,6 +411,27 @@ mod tests {
         assert_eq!((labels("Coding", 1).len(), labels("Office", 1).len(), labels("Calls and slides", 1).len()), (12, 8 + 1, 6));
         assert_eq!(labels("Laptop at a glance", 0).len(), 4 + 2 + 4);
         assert!(layouts.iter().filter(|layout| layout.coders).count() >= 3);
+    }
+
+    #[test]
+    fn a_page_for_an_app_starts_with_what_goes_with_it() {
+        let first = |name: &str| {
+            let buttons = buttons_for(&app(name, 0));
+            buttons::parse_list(&buttons).unwrap();
+            assert!(buttons.len() >= 4, "{name}");
+            buttons[0]["label"].as_str().unwrap().to_string()
+        };
+        let music = if cfg!(windows) { "Now playing" } else { "Previous" };
+        for (name, label) in [
+            ("Google Chrome", "Back"), ("PowerPoint", "Next slide"), ("Zoom Workplace", "Call"), ("Spotify", music),
+            ("Cursor", "Commands"), ("Claude", "Coding sessions"), ("Terminal", "Coding sessions"), ("Word", "Copy"),
+        ] {
+            assert_eq!(first(name), label, "{name}");
+        }
+        let apps = [app("PowerPoint", 1), app("Zoom", 1)];
+        let layouts = layouts(&apps);
+        let slides = layouts.iter().find(|layout| layout.name == "Calls and slides").unwrap();
+        assert_eq!((slides.pages[1]["apps"].clone(), slides.pages[0]["apps"].clone()), (json!(["id.PowerPoint"]), Value::Null));
     }
 
     #[test]

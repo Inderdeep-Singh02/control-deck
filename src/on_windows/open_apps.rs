@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -15,6 +16,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::IShellItem2;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -162,6 +164,47 @@ pub fn read(on_deck: &[String]) -> Value {
             json!({"deck": deck, "others": in_order(&others)})
         })
     })
+}
+
+/// Which of these lists the app in front is on. None while that can't be said: nothing with a window of its own
+/// is in front, such as the Start menu, or we are.
+pub fn in_front(lists: &[Vec<String>]) -> Option<Option<usize>> {
+    let window = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
+    if window.is_invalid() || !unsafe { is_real(window) } {
+        return None;
+    }
+    let known = OPEN.with_borrow(|known| known.get(&(window.0 as isize)).map(|open| open.owner.clone()));
+    let owner = known.or_else(|| Owner::of(window))?;
+    let program = owner.program.to_lowercase();
+    let ourselves = std::env::current_exe().unwrap_or_default().to_string_lossy().to_lowercase();
+    if program == ourselves || program.contains("\\windows\\systemapps\\") {
+        return None;
+    }
+    PROGRAMS.with_borrow_mut(|programs| {
+        let mut has = |id: &String| {
+            let program = programs.entry(id.clone()).or_insert_with(|| Program::new(id));
+            program.as_ref().is_some_and(|program| program.has(&owner))
+        };
+        Some(lists.iter().position(|ids| ids.iter().any(&mut has)))
+    })
+}
+
+/// From now on calls this whenever another window comes to the front. Only the first call counts.
+pub fn on_switch(tell: impl Fn() + Send + Sync + 'static) {
+    static TELL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+    unsafe extern "system" fn switched(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+        TELL.get().inspect(|tell| tell());
+    }
+    if TELL.set(Box::new(tell)).is_err() {
+        return;
+    }
+    // Windows wakes this thread for it. The rest of the time it sleeps.
+    std::thread::spawn(|| unsafe {
+        let every = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        let _hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(switched), 0, 0, every);
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).as_bool() {}
+    });
 }
 
 /// Each app once, the newest first. They stay where they are when another one is used.
@@ -336,6 +379,14 @@ mod tests {
         assert_eq!(last_used(&[false, false, true]), Some(0));
         assert_eq!(last_used(&[true, false, true]), Some(1));
         assert_eq!(last_used(&[true, true, true]), Some(2));
+    }
+
+    #[test]
+    fn the_app_in_front_is_on_the_right_list() {
+        // Whatever is in front while this runs, an app that isn't can't be it.
+        let lists = [vec!["no such app".to_string()], vec![]];
+        let front = pc::tidily(|| in_front(&lists));
+        assert!(matches!(front, None | Some(None)), "{front:?}");
     }
 
     #[test]

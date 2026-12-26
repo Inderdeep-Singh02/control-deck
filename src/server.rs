@@ -92,6 +92,8 @@ pub struct Deck {
     /// Where phones can reach us: (address, network ID).
     sites: tokio::sync::Mutex<HashMap<(Ipv4Addr, String), Site>>,
     look_again: Notify,
+    /// Another app came to the front.
+    switched: Notify,
     count_again: Notify,
     /// Numbers for phones and questions. They start from the time, so that a phone that still shows a question
     /// from before a restart can never answer another one with it.
@@ -105,6 +107,8 @@ struct Now {
     /// What phones were last told.
     state: Value,
     deck: buttons::Deck,
+    /// The page that belongs to the app in front.
+    front: Option<usize>,
     deck_problem: Option<String>,
     deck_time: Option<Option<SystemTime>>,
     own_pages: Vec<Value>,
@@ -230,6 +234,7 @@ impl Deck {
                 wanted: HashMap::new(),
                 call: None,
                 measuring: false,
+                front: None,
                 used: Value::Null,
                 counting: false,
                 approved: Approved::open(&data.join("networks.json")),
@@ -242,6 +247,7 @@ impl Deck {
             call_turn: Default::default(),
             sites: Default::default(),
             look_again: Notify::new(),
+            switched: Notify::new(),
             count_again: Notify::new(),
             next: AtomicU64::new(since_1970()),
             home,
@@ -277,7 +283,7 @@ impl Deck {
         now.deck_time = changed;
         now.deck_problem = match buttons::read(&path) {
             Ok(deck) => {
-                now.deck = deck;
+                (now.deck, now.front) = (deck, None);
                 None
             }
             Err(problem) => {
@@ -351,14 +357,16 @@ impl Deck {
         let (music, covers) = self.players.run(media::read).await.unwrap_or_default();
         self.keep_covers(covers);
         let playing = music.iter().any(|player| player["playing"] == true);
-        let (hide_outputs, hide_apps, buttons, in_call) = {
+        let (hide_outputs, hide_apps, buttons, in_call, page_apps, version) = {
             let now = self.now();
             let apps = now.deck.buttons.iter().map(|button| match &button.action {
                 Action::App(app) => Some(app.clone()),
                 _ => None,
             });
             let apps: Vec<_> = apps.collect();
-            (now.deck.hide_outputs.clone(), now.deck.hide_apps.clone(), apps, now.call.is_some())
+            let page_apps: Vec<_> = now.deck.pages.iter().map(|page| page.apps.clone()).collect();
+            let (outputs, players) = (now.deck.hide_outputs.clone(), now.deck.hide_apps.clone());
+            (outputs, players, apps, now.call.is_some(), page_apps, now.deck.version.clone())
         };
         let coding = self.coding.clone();
         let read = move || {
@@ -377,9 +385,18 @@ impl Deck {
             let numbers = buttons.iter().enumerate().filter(|(_, app)| app.is_some() && is_open(app));
             open["deck"] = numbers.map(|(number, _)| number).collect();
             state["open"] = open;
-            Ok(state)
+            let follows = page_apps.iter().any(|apps| !apps.is_empty());
+            Ok((state, if follows { open_apps::in_front(&page_apps) } else { Some(None) }))
         };
-        let mut state = self.laptop.run(read).await.unwrap_or(json!({}));
+        let (mut state, front) = self.laptop.run(read).await.unwrap_or((json!({}), None));
+        {
+            let mut now = self.now();
+            if let Some(page) = front {
+                now.front = page;
+            }
+            // The pages may have changed while we looked.
+            state["page"] = json!(now.front.filter(|_| now.deck.version == version));
+        }
         state["call"] = json!(in_call);
         state["playing"] = json!(playing);
         state["music"] = json!(music);
@@ -469,12 +486,23 @@ impl Deck {
                 self.get_asked();
                 self.broadcast(&self.deck_message(), false);
             }
-            if self.now().phones.is_empty() {
+            let (nobody, follows) = {
+                let now = self.now();
+                (now.phones.is_empty(), now.deck.pages.iter().any(|page| !page.apps.is_empty()))
+            };
+            if nobody {
                 let _ = self.players.run(media::is_playing).await; // so Play knows what was on last
             } else {
                 self.refresh().await;
             }
-            sleep(Duration::from_secs(1)).await;
+            if follows && !nobody {
+                // A page that belongs to an app should be there as soon as the app is.
+                let deck = self.clone();
+                open_apps::on_switch(move || deck.switched.notify_one());
+                let _ = timeout(Duration::from_secs(1), self.switched.notified()).await;
+            } else {
+                sleep(Duration::from_secs(1)).await;
+            }
         }
     }
 

@@ -103,6 +103,12 @@ impl Shelf {
         }
     }
 
+    fn name_of(&self, app: &str) -> String {
+        let known = self.apps.iter().flatten().find(|known| known.id == app);
+        let last = || app.rsplit(['\\', '/', '.']).find(|part| !part.eq_ignore_ascii_case("exe")).unwrap_or(app).to_string();
+        known.map_or_else(last, |known| controls::short_name(&known.name))
+    }
+
     /// What the phone shows on this button.
     fn paint(&mut self, ui: &Ui, button: &Value, centre: Pos2, side: f32, ink: Color32) {
         let named = button["icon"].as_str();
@@ -138,6 +144,8 @@ struct Page {
     id: u64,
     name: String,
     sliders: bool,
+    /// It comes up by itself while one of these is in front.
+    apps: Vec<String>,
     tiles: Vec<Tile>,
 }
 
@@ -263,6 +271,8 @@ pub struct Editor {
     list: List,
     /// The list, in a window with room for only one of the two.
     adding: bool,
+    /// The list is there to choose the apps this page comes up with.
+    picking: bool,
     /// Put the cursor in the search field.
     begin_search: bool,
     sideways: bool,
@@ -354,6 +364,7 @@ impl Editor {
             search: String::new(),
             list: List::Apps,
             adding: false,
+            picking: false,
             begin_search: false,
             sideways: false,
             shelf: Shelf::new(context),
@@ -374,7 +385,8 @@ impl Editor {
 
     /// As they go in deck.json.
     fn written(&self) -> Vec<Value> {
-        self.pages.iter().map(|page| buttons::page(&page.name, page.sliders, page.buttons())).collect()
+        let write = |page: &Page| buttons::page_with(buttons::page(&page.name, page.sliders, page.buttons()), &page.apps);
+        self.pages.iter().map(write).collect()
     }
 
     fn tiles(&mut self, buttons: &[Value]) -> Vec<Tile> {
@@ -388,6 +400,7 @@ impl Editor {
                 id: self.new_id(),
                 name: page["name"].as_str().unwrap_or_default().into(),
                 sliders: page["sliders"].as_bool().unwrap_or(true),
+                apps: serde_json::from_value(page["apps"].clone()).unwrap_or_default(),
                 tiles: self.tiles(page["buttons"].as_array().map_or(&[], Vec::as_slice)),
             })
             .collect();
@@ -465,8 +478,9 @@ impl Editor {
             return stay || self.leave();
         }
         ui.add_space(4.0);
-        if !stay && self.adding {
-            (self.adding, stay) = (false, true);
+        self.picking &= self.pages.len() > 1 && self.chosen.is_none();
+        if !stay && (self.adding || self.picking) {
+            (self.adding, self.picking, stay) = (false, false, true);
         }
         let all = ui.available_rect_before_wrap();
         if wide {
@@ -481,7 +495,8 @@ impl Editor {
         } else if self.adding {
             self.lists(ui);
         } else {
-            let foot = if matches!(self.chosen, Some(Chosen::Tile(_))) { 112.0 } else { 66.0 };
+            let two_rows = matches!(self.chosen, Some(Chosen::Tile(_))) || (self.chosen.is_none() && self.pages.len() > 1);
+            let foot = if two_rows { 112.0 } else { 66.0 };
             let phone = Rect::from_min_max(all.min, pos2(all.right(), all.bottom() - foot));
             ui.scope_builder(UiBuilder::new().max_rect(phone), |ui| self.phone(ui, now));
             let below = Rect::from_min_max(pos2(all.left(), phone.bottom() + 10.0), all.max);
@@ -519,6 +534,7 @@ impl Editor {
             View::Gallery => "Choose a layout",
             View::Layout(at) => self.shelf.layouts.get(at).map_or("Layout", |layout| layout.name),
             View::Themes => "Theme",
+            View::Edit if self.adding && self.picking => "Apps for this page",
             View::Edit if self.adding => "Add to this page",
             View::Edit => "Edit layout",
         };
@@ -613,13 +629,13 @@ impl Editor {
         });
         if let Some(index) = wanted {
             self.finish_renaming();
-            (self.open, self.chosen) = (index, None);
+            (self.open, self.chosen, self.picking) = (index, None, false);
         }
         if add {
             self.change(|editor| {
-                let page = Page { id: editor.new_id(), name: format!("Page {}", editor.pages.len() + 1), sliders: false, tiles: vec![] };
+                let page = Page { id: editor.new_id(), name: format!("Page {}", editor.pages.len() + 1), sliders: false, apps: vec![], tiles: vec![] };
                 editor.pages.push(page);
-                (editor.open, editor.chosen) = (editor.pages.len() - 1, None);
+                (editor.open, editor.chosen, editor.picking) = (editor.pages.len() - 1, None, false);
             });
         }
         ui.add_space(2.0);
@@ -815,7 +831,7 @@ impl Editor {
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), Flow::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if with_add && ui.button("Add").clicked() {
-                (self.adding, self.begin_search) = (true, true);
+                (self.adding, self.begin_search, self.picking) = (true, true, false);
                 self.search.clear();
             }
             if self.pages.len() < 2 {
@@ -849,6 +865,29 @@ impl Editor {
             if left {
                 self.finish_renaming();
             }
+        });
+        if self.pages.len() > 1 {
+            self.apps_of_page(ui, with_add);
+        }
+    }
+
+    /// "Comes up with Chrome"
+    fn apps_of_page(&mut self, ui: &mut Ui, narrow: bool) {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), Flow::right_to_left(Align::Center), |ui| {
+            let (word, label) = if self.picking { ("Done", "Done with apps") } else { ("Choose app", "Choose an app for this page") };
+            if text_button(ui, word, BLUE_HOVER, label.into()).clicked() {
+                (self.picking, self.begin_search) = (!self.picking, !self.picking);
+                self.adding = narrow && self.picking;
+                self.search.clear();
+            }
+            ui.with_layout(Flow::left_to_right(Align::Center), |ui| {
+                let names: Vec<_> = self.pages[self.open].apps.iter().map(|id| self.shelf.name_of(id)).collect();
+                let text = if names.is_empty() { "Comes up with an app".into() } else { format!("Comes up with {}", names.join(", ")) };
+                let colour = if names.is_empty() { MUTED } else { TEXT };
+                let text = line(ui, &text, FontId::proportional(13.5), colour, ui.available_width() - 8.0);
+                let (rect, _) = ui.allocate_exact_size(text.size(), Sense::hover());
+                ui.painter().galley(rect.min, text, colour);
+            });
         });
     }
 
@@ -903,7 +942,7 @@ impl Editor {
             field.request_focus();
         }
         let search = self.search.trim().to_lowercase();
-        if search.is_empty() {
+        if search.is_empty() && !self.picking {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (name, list) in LISTS {
@@ -914,7 +953,7 @@ impl Editor {
             });
         }
         // Which list it is, so each keeps its own scroll position.
-        let list = (search.is_empty(), self.list as u8);
+        let list = (search.is_empty(), self.list as u8, self.picking);
         ScrollArea::vertical().id_salt(list).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for (heading_text, choices) in self.choices(&search) {
@@ -922,7 +961,11 @@ impl Editor {
                     heading(ui, text);
                 }
                 for (name, button) in choices {
-                    self.choice(ui, &name, button);
+                    if self.picking {
+                        self.pick(ui, &name, &button);
+                    } else {
+                        self.choice(ui, &name, button);
+                    }
                 }
             }
         });
@@ -934,7 +977,7 @@ impl Editor {
         let card = |card: &controls::Card| (card.label.to_string(), card.button());
         let sliders = || ("Volume and brightness".to_string(), json!({"icon": "sun", "sliders": true}));
         let apps = self.shelf.apps.as_deref();
-        if search.is_empty() && self.list == List::Controls {
+        if search.is_empty() && self.list == List::Controls && !self.picking {
             let mut groups: Vec<Group> = Vec::new();
             for each in CONTROLS {
                 match groups.last_mut() {
@@ -944,7 +987,7 @@ impl Editor {
             }
             return groups;
         }
-        if search.is_empty() && self.list == List::Cards {
+        if search.is_empty() && self.list == List::Cards && !self.picking {
             return vec![(Some("Across the top"), vec![sliders()]), (Some("Anywhere"), CARDS.iter().map(card).collect())];
         }
         let Some(apps) = apps else { return vec![(Some("Looking for your apps"), vec![])] };
@@ -957,7 +1000,9 @@ impl Editor {
             return lists;
         }
         let mut found: Vec<_> = Vec::new();
-        if let Some(button) = controls::typed(&self.search, |combo| pc::parse_keys(combo).is_ok()) {
+        if !self.picking
+            && let Some(button) = controls::typed(&self.search, |combo| pc::parse_keys(combo).is_ok())
+        {
             let verb = if button["open"].is_string() { "Open" } else { "Press" };
             found.push((format!("{verb} {}", button["label"].as_str().unwrap_or_default()), button));
         }
@@ -967,8 +1012,9 @@ impl Editor {
             let at_word = name.split([' ', '-', '.']).any(|word| word.starts_with(search));
             if name.starts_with(search) { Some(0) } else if at_word { Some(1) } else { name.contains(search).then_some(2) }
         };
-        let every = CONTROLS.iter().map(|each| (each.label, control(each)));
-        let every = every.chain(CARDS.iter().map(|each| (each.label, card(each))));
+        let more = if self.picking { 0 } else { usize::MAX };
+        let every = CONTROLS.iter().take(more).map(|each| (each.label, control(each)));
+        let every = every.chain(CARDS.iter().take(more).map(|each| (each.label, card(each))));
         let every = every.chain(apps.iter().map(|each| (&*each.name, app(each))));
         let mut matches: Vec<_> = every.filter_map(|(name, choice)| Some((rank(name)?, choice))).collect();
         matches.sort_by_key(|(rank, _)| *rank);
@@ -977,14 +1023,9 @@ impl Editor {
         vec![(nothing, found)]
     }
 
-    /// One thing to add, or to take off again if it is already on the page. It can also be dragged there.
-    fn choice(&mut self, ui: &mut Ui, name: &str, button: Value) {
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width() - 10.0, 42.0), Sense::click_and_drag());
-        let sliders = button["sliders"] == true;
-        // There can be more than one empty space.
-        let single = button["card"] != "space";
-        let same = |tile: &Tile| controls::action(&tile.button) == controls::action(&button);
-        let there = if sliders { self.page().sliders } else { single && self.page().tiles.iter().any(same) };
+    /// A row of the list, with a mark if it is already on the page.
+    fn row(&mut self, ui: &mut Ui, name: &str, button: &Value, there: bool, sense: Sense) -> Response {
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width() - 10.0, 42.0), sense);
         response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, there, name));
         if ui.is_rect_visible(rect) {
             let lit = response.hovered() || response.has_focus();
@@ -992,12 +1033,50 @@ impl Editor {
                 ui.painter().rect_filled(rect, 10, CARD);
             }
             let middle = rect.center().y;
-            self.shelf.paint(ui, &button, pos2(rect.left() + 22.0, middle), 24.0, TEXT);
+            self.shelf.paint(ui, button, pos2(rect.left() + 22.0, middle), 24.0, TEXT);
             let text = line(ui, name, FontId::proportional(14.0), TEXT, rect.width() - 92.0);
             ui.painter().galley(pos2(rect.left() + 46.0, middle - text.size().y / 2.0), text, TEXT);
             let (mark, colour) = if there { ("check", BLUE_HOVER) } else { ("plus", if lit { TEXT } else { MUTED }) };
             symbols::paint(ui, mark, pos2(rect.right() - 20.0, middle), 18.0, colour);
         }
+        response
+    }
+
+    /// An app that brings this page up, or no longer. An empty page gets what goes well with it.
+    fn pick(&mut self, ui: &mut Ui, name: &str, button: &Value) {
+        let id = button["app"].as_str().unwrap_or_default().to_string();
+        let there = self.page().apps.contains(&id);
+        if !self.row(ui, name, button, there, Sense::click()).clicked() {
+            return;
+        }
+        let app = App { id: id.clone(), name: name.into(), used: 0 };
+        let number = format!("Page {}", self.open + 1);
+        self.change(|editor| {
+            if there {
+                return editor.page().apps.retain(|app| *app != id);
+            }
+            // One app brings up one page.
+            editor.pages.iter_mut().for_each(|page| page.apps.retain(|app| *app != id));
+            editor.page().apps.push(id);
+            if editor.page().tiles.is_empty() {
+                let tiles = editor.tiles(&controls::buttons_for(&app));
+                let page = editor.page();
+                page.tiles = tiles;
+                if page.name == number {
+                    page.name = controls::short_name(&app.name).chars().take(LONGEST_PAGE_NAME).collect();
+                }
+            }
+        });
+    }
+
+    /// One thing to add, or to take off again if it is already on the page. It can also be dragged there.
+    fn choice(&mut self, ui: &mut Ui, name: &str, button: Value) {
+        let sliders = button["sliders"] == true;
+        // There can be more than one empty space.
+        let single = button["card"] != "space";
+        let same = |tile: &Tile| controls::action(&tile.button) == controls::action(&button);
+        let there = if sliders { self.page().sliders } else { single && self.page().tiles.iter().any(same) };
+        let response = self.row(ui, name, &button, there, Sense::click_and_drag());
         if response.clicked() {
             self.change(|editor| {
                 let id = editor.new_id();
@@ -1257,6 +1336,37 @@ mod tests {
         hand.click("Back");
         hand.click("Back");
         assert!(hand.editor.trail.is_empty());
+    }
+
+    #[test]
+    fn a_page_can_come_up_with_an_app() {
+        let mut hand = visitor(View::Edit);
+        assert!(!hand.places.contains_key("Choose an app for this page"), "with one page there is nothing to turn to");
+        hand.click("Add a page");
+        hand.click("Choose an app for this page");
+        hand.click("Spotify");
+        let page = |hand: &Hand, at: usize| hand.editor.written()[at].clone();
+        assert_eq!((page(&hand, 1)["apps"].clone(), page(&hand, 1)["name"].clone()), (json!(["Spotify"]), json!("Spotify")));
+        assert!(hand.names().contains("Sound"), "an empty page is filled: {}", hand.names());
+        hand.click("Terminal");
+        assert_eq!(page(&hand, 1)["apps"], json!(["Spotify", "Terminal"]));
+        hand.click("Terminal");
+        hand.click("Done with apps");
+        assert_eq!(page(&hand, 1)["apps"], json!(["Spotify"]));
+        // Buttons are chosen from the same list again.
+        let before = hand.names();
+        hand.click("Terminal");
+        assert_eq!(hand.names(), format!("{before} Terminal"));
+        // Another page takes the app over, and its own buttons stay.
+        hand.click("Main page");
+        hand.click("Choose an app for this page");
+        hand.click("Spotify");
+        assert_eq!((page(&hand, 0)["apps"].clone(), page(&hand, 1)["apps"].clone()), (json!(["Spotify"]), Value::Null));
+        assert_eq!((hand.names().as_str(), page(&hand, 0)["name"].clone()), ("mine", json!("Main")));
+        hand.click("Undo");
+        assert_eq!(page(&hand, 1)["apps"], json!(["Spotify"]));
+        hand.click("Back");
+        assert!(!hand.editor.picking && hand.editor.trail == [View::Edit]);
     }
 
     #[test]

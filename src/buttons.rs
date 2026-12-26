@@ -58,6 +58,8 @@ pub struct Page {
     /// Volume and brightness across the top.
     pub sliders: bool,
     pub many: usize,
+    /// Phones turn to this page while one of these is in front.
+    pub apps: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,6 +119,15 @@ pub fn page(name: &str, sliders: bool, buttons: Vec<Value>) -> Value {
         page["sliders"] = json!(false);
     }
     page["buttons"] = buttons.into();
+    page
+}
+
+/// The same page, for when one of these apps is in front.
+pub fn page_with(mut page: Value, apps: &[String]) -> Value {
+    if let (false, Some(parts)) = (apps.is_empty(), page.as_object_mut()) {
+        let place = parts.len().saturating_sub(1); // before the buttons
+        parts.shift_insert(place, "apps".into(), json!(apps));
+    }
     page
 }
 
@@ -216,9 +227,13 @@ fn parse_pages(file: &Value) -> Result<Deck, String> {
             if pages.len() == 1 { missing() } else { format!("Page \"{name}\" in deck.json needs a \"buttons\" list") }
         })?;
         let sliders = written["sliders"].as_bool().unwrap_or(true);
+        let apps: Vec<String> = match written.get("apps") {
+            Some(apps) => serde_json::from_value(apps.clone()).map_err(|_| format!("\"apps\" of page \"{name}\" in deck.json is a list of names"))?,
+            None => Vec::new(),
+        };
         deck.buttons.extend(parse_buttons(list, &place)?);
-        deck.pages.push(Page { name: name.into(), sliders, many: list.len() });
-        deck.written.push(page(name, sliders, list.clone()));
+        deck.written.push(page_with(page(name, sliders, list.clone()), &apps));
+        deck.pages.push(Page { name: name.into(), sliders, many: list.len(), apps });
     }
     if deck.pages.is_empty() {
         return Err("deck.json needs at least one page".into());
@@ -362,7 +377,7 @@ mod tests {
             deck.buttons[1].face(),
             json!({"label": "", "icon": null, "do": null, "app": true, "card": null, "w": 1, "h": 1})
         );
-        assert_eq!(deck.pages, [Page { name: "Main".into(), sliders: true, many: 2 }]);
+        assert_eq!(deck.pages, [Page { name: "Main".into(), sliders: true, many: 2, apps: vec![] }]);
         assert_eq!((deck.call_output.as_str(), deck.hide_apps.len(), deck.hide_outputs.len()), ("Buds", 1, 0));
         assert_eq!(parse("{\"buttons\": []}").unwrap().call_output, "Headphones");
     }
@@ -406,7 +421,7 @@ mod tests {
         std::fs::write(&path, r#"{"mine": 1, "buttons": [{"do": "play"}], "sound": {}}"#).unwrap();
         let two = [
             page("Main", true, vec![json!({"do": "play"}), json!({"card": "music", "size": "4x1"})]),
-            page("Work", false, vec![json!({"label": "A", "keys": "a"})]),
+            page_with(page("Work", false, vec![json!({"label": "A", "keys": "a"})]), &["Chrome".into(), "x y".into()]),
         ];
         save(&path, &two).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -417,6 +432,9 @@ mod tests {
         assert_eq!((deck.written.as_slice(), deck.buttons.len()), (&two[..], 3));
         let pages: Vec<_> = deck.pages.iter().map(|page| (page.name.as_str(), page.sliders, page.many)).collect();
         assert_eq!(pages, [("Main", true, 2), ("Work", false, 1)]);
+        assert!(text.contains(r#""sliders": false, "apps": ["Chrome","x y"], "buttons": ["#), "{text}");
+        assert!(deck.pages[0].apps.is_empty() && deck.pages[1].apps == ["Chrome", "x y"]);
+        assert!(parse_pages(&json!({"pages": [{"apps": "Chrome", "buttons": []}]})).unwrap_err().contains("is a list of names"));
         // Back to one plain page, and it is a simple list again.
         save(&path, &two[..1]).unwrap();
         let file = read_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
