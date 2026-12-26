@@ -76,7 +76,8 @@ it's fine to leave it running when you take the laptop out.
 - Approve your home Wi-Fi and your own hotspot. Don't approve networks you share with strangers.
 - You approve each network once. Your hotspot may ask once for the cable and once for Wi-Fi.
 - If you get a new router, Windows sees a new network, so approve it again.
-- To take an approval back, click **Remove** in the window. Phones on that network are cut off immediately.
+- To take an approval back, click **Remove** next to the network. If you approved several, the arrow next to it shows them all.
+  Phones on that network are cut off immediately.
 
 ## App buttons
 

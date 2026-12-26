@@ -113,6 +113,42 @@ fn resize(context: &egui::Context, size: Vec2) {
     context.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
 }
 
+fn name_of(ui: &mut Ui, network: &NetworkRow, colour: Color32) {
+    let name = ui.add(egui::Label::new(RichText::new(&network.name).color(colour)).truncate());
+    name.on_hover_text("The deck is off on every network you haven't approved.");
+}
+
+fn act_on(ui: &mut Ui, network: &NetworkRow) {
+    if network.approved {
+        let button = text_button(ui, "Remove", MUTED, format!("Remove {}", network.name));
+        if button.on_hover_text("Turns the deck off on this network").clicked() {
+            wish(Wish::Remove(network.id.clone()));
+        }
+    } else if text_button(ui, "Approve", BLUE_HOVER, format!("Approve {}", network.name)).clicked() {
+        wish(Wish::Approve(network.id.clone()));
+    }
+}
+
+/// How wide the arrow of `unfold` is.
+const FOLD: f32 = 12.0;
+
+/// An arrow, with a few words in front of it, that shows or hides what is below.
+fn unfold(ui: &mut Ui, text: &str, open: bool, what: &str) -> bool {
+    let words = ui.painter().layout_no_wrap(text.into(), FontId::proportional(13.5), Color32::PLACEHOLDER);
+    let gap = if text.is_empty() { 0.0 } else { 7.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(words.size().x + gap + FOLD, 32.0), Sense::click());
+    let label = format!("{} {what}", if open { "Hide" } else { "Show" });
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    let colour = if response.hovered() || response.has_focus() { TEXT } else { MUTED };
+    let painter = ui.painter();
+    painter.galley(pos2(rect.left(), rect.center().y - words.size().y / 2.0), words, colour);
+    let turned = lerp(1.0..=-1.0, ui.ctx().animate_bool_responsive(response.id, open));
+    let tip = pos2(rect.right() - FOLD / 2.0, rect.center().y + 2.5 * turned);
+    let ends = [-5.0, 5.0].map(|x| tip + vec2(x, -5.0 * turned));
+    painter.line(vec![ends[0], tip, ends[1]], Stroke::new(1.6, colour));
+    response.clicked()
+}
+
 /// A button that is only its text, for things that are rarely needed.
 pub fn text_button(ui: &mut Ui, text: &str, colour: Color32, label: String) -> egui::Response {
     let button = ui.add(egui::Button::new(RichText::new(text).size(13.5).color(colour)).frame(false));
@@ -507,22 +543,56 @@ impl Window {
         });
     }
 
-    fn network(&self, ui: &mut Ui, network: &NetworkRow) {
-        let colour = if network.connected && network.approved { BLUE_HOVER } else { MUTED };
-        let name = |ui: &mut Ui| {
-            let name = ui.add(egui::Label::new(&network.name).truncate());
-            name.on_hover_text("The deck is off on every network you haven't approved.");
-        };
-        row(ui, "wifi", colour, name, |ui| {
-            if network.approved {
-                let button = text_button(ui, "Remove", MUTED, format!("Remove {}", network.name));
-                if button.on_hover_text("Turns the deck off on this network").clicked() {
-                    wish(Wish::Remove(network.id.clone()));
+    /// The networks the laptop is on, and with one click under them the others that are approved.
+    fn networks(&mut self, ui: &mut Ui, now: &Snapshot, moment: &Moment) {
+        // The network being asked about is already on the stage.
+        let asked = |network: &NetworkRow| matches!(moment, Moment::NewNetwork(new) if new == network);
+        let (here, away): (Vec<_>, Vec<_>) =
+            now.networks.iter().filter(|network| !asked(network)).partition(|network| network.connected);
+        if here.is_empty() && away.is_empty() {
+            return;
+        }
+        let open = self.all_networks && !away.is_empty();
+        let mut toggled = false;
+        let mut toggle = |ui: &mut Ui, text: String| toggled |= unfold(ui, &text, open, "other networks");
+        if here.is_empty() {
+            let many = if away.len() == 1 { "network" } else { "networks" };
+            let name = |ui: &mut Ui| drop(ui.label(format!("{} other {many}", away.len())));
+            row(ui, "wifi", MUTED, name, |ui| toggle(ui, String::new()));
+        }
+        for (index, network) in here.iter().enumerate() {
+            let colour = if network.approved { BLUE_HOVER } else { MUTED };
+            row(ui, "wifi", colour, |ui| name_of(ui, network, TEXT), |ui| {
+                if !away.is_empty() && index == 0 {
+                    toggle(ui, if open { String::new() } else { format!("{} more", away.len()) });
+                } else if open {
+                    ui.add_space(FOLD + 10.0);
                 }
-            } else if text_button(ui, "Approve", BLUE_HOVER, format!("Approve {}", network.name)).clicked() {
-                wish(Wish::Approve(network.id.clone()));
-            }
-        });
+                // One click further away as long as there is something to open.
+                if open || away.is_empty() || !network.approved {
+                    act_on(ui, network);
+                }
+            });
+        }
+        if open {
+            let height = if away.len() > 3 { 98.0 } else { 114.0 }; // half a row shows that there is more
+            egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                for network in away {
+                    ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(FOLD + 10.0);
+                        act_on(ui, network);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add_space(32.0);
+                            name_of(ui, network, MUTED);
+                        });
+                    });
+                }
+            });
+            ui.add_space(4.0);
+        }
+        if toggled {
+            self.all_networks = !self.all_networks;
+        }
         ui.separator();
     }
 
@@ -564,33 +634,7 @@ impl Window {
             if let Some(update) = &now.update {
                 self.update(ui, update);
             }
-            // The network being asked about is already on the stage.
-            let asked = |network: &NetworkRow| matches!(moment, Moment::NewNetwork(new) if new == network);
-            let (here, away): (Vec<_>, Vec<_>) =
-                now.networks.iter().filter(|network| !asked(network)).partition(|network| network.connected);
-            for network in here {
-                self.network(ui, network);
-            }
-            if !away.is_empty() {
-                let name = |ui: &mut Ui| {
-                    let many = if away.len() == 1 { "network" } else { "networks" };
-                    ui.label(format!("{} other {many}", away.len()));
-                };
-                row(ui, "wifi", MUTED, name, |ui| {
-                    let text = if self.all_networks { "Hide" } else { "Show" };
-                    if text_button(ui, text, MUTED, format!("{text} other networks")).clicked() {
-                        self.all_networks = !self.all_networks;
-                    }
-                });
-                ui.separator();
-                if self.all_networks {
-                    egui::ScrollArea::vertical().max_height(112.0).show(ui, |ui| {
-                        for network in away {
-                            self.network(ui, network);
-                        }
-                    });
-                }
-            }
+            self.networks(ui, now, moment);
             let mut view = None;
             row(ui, "grid", MUTED, |ui| drop(ui.label("Layout")), |ui| {
                 if text_button(ui, "Edit", BLUE_HOVER, "Edit the layout".into()).clicked() {
