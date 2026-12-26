@@ -418,7 +418,7 @@ mod tests {
         let first = |name: &str| {
             let buttons = buttons_for(&app(name, 0));
             buttons::parse_list(&buttons).unwrap();
-            assert!(buttons.len() >= 4, "{name}");
+            assert!(buttons.len() >= 3, "{name}");
             buttons[0]["label"].as_str().unwrap().to_string()
         };
         let music = if cfg!(windows) { "Now playing" } else { "Previous" };

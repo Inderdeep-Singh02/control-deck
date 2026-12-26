@@ -310,6 +310,11 @@ fn processes() -> Vec<(u32, u32, String)> {
     found
 }
 
+/// The process of a program that is open, by its file's name in small letters.
+pub fn find_process(file: &str) -> Option<u32> {
+    processes().into_iter().find(|(.., name)| name == file).map(|(pid, ..)| pid)
+}
+
 /// Which of these have started one of `programs` that is still running.
 pub fn still_run(pids: &[u32], programs: &[&str]) -> Vec<u32> {
     let is_one = |name: &str| programs.contains(&name.trim_end_matches(".exe"));

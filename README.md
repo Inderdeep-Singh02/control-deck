@@ -24,8 +24,8 @@ A Mac version is on its way. See [On a Mac](#on-a-mac).
 | Page | What it does |
 | --- | --- |
 | **Deck** | Your buttons and cards. Swipe for more pages. The row below shows other open apps: tap one to bring it to the front. |
-| **Sound** | What's playing, headphones or speakers, each app's volume, ready for a call with one tap, and your videos. |
-| **Sessions** | Which Claude Code and Codex sessions wait for you, work or are done. Answer them right there. |
+| **Sound** | What's playing, headphones or speakers, or your phone instead, each app's volume and output, ready for a call with one tap, and your videos. |
+| **Sessions** | Which Claude Code and Codex sessions wait for you, work or are done. Answer them right there. How much of your limits is used, too. |
 | **Stats** | Processor, memory, graphics, disk, network and the busiest apps, live. |
 | **Trackpad** | Move the mouse, scroll, drag and type from your phone. |
 
@@ -123,6 +123,16 @@ one card, and those that wait for you come first. The number on the tab says how
 
 Codex doesn't say when it is waiting, so its sessions are only working or your turn.
 
+### Your limits
+
+At the top of the page: how much of your Claude and Codex limits you have used, and when they start again. The bar turns amber
+at 80%.
+
+- **Claude:** Sidelap asks Claude Code itself, which has to be signed in on the laptop once, also if you only use the Claude
+  app. If it isn't, tap the line that says so and the sign-in opens on the laptop. Sidelap never sees or reads it.
+- **Codex:** the numbers come from its last session, so they are as old as that.
+- The laptop only looks while this page or the **AI usage** card is on screen.
+
 ### Answering
 
 What Claude Code or Codex asks shows up on the deck as well:
@@ -159,8 +169,14 @@ in a terminal, and only while it is your turn. A session that works or asks for 
 ## The Sound page
 
 - **Outputs:** tap one to move normal sound and calls there together.
+- **This phone** (Windows): what the laptop plays comes out of your phone or tablet, or its headphones, and the laptop is quiet.
+  Volume and mute are then the phone's own. Keep the page open. Tap it again, or another output, to go back. If the phone
+  drops out, the laptop pauses what plays, so it isn't suddenly loud there. It comes a moment later than on the laptop,
+  which you may notice with a video.
 - **Call mode:** one tap moves sound to your headphones, turns the mic on and pauses whatever is playing. Tap again and it puts everything back, except anything you changed by hand during the call.
 - **Volume mixer:** a slider for each app with sound open. Tap an app's icon to mute it.
+- **An output per app** (Windows): the small speaker next to an app gives it one of its own, such as music on the speakers and
+  everything else on your headphones. Windows remembers it. Some apps only move when they start playing again.
 
 ## The Stats page
 
@@ -201,6 +217,8 @@ Next to **Layout**, click **Edit**. You see your phone's screen, and your phone 
 - **Add:** drag from the list, or click. There are apps, controls and cards: what's playing, coding sessions, a clock,
   sliders and live numbers. For a website or shortcut, type it in the search field, such as `youtube.com` or `ctrl+shift+t`.
 - **Pages:** **+** next to the names adds one.
+- **Open a page with an app:** choose the app under the page's name, and the deck turns to that page whenever you use the app on
+  the laptop, and back when you leave it. An empty page is filled with buttons that suit the app.
 
 Which apps you use most comes from Windows and stays on the laptop.
 
@@ -208,7 +226,7 @@ Which apps you use most comes from Windows and stays on the laptop.
 
 The layout is in `deck.json`, next to the app. Change it and save, and the phone updates within a second or two. It
 tells you if there is a mistake. With one page it is a list of `buttons`, with more a list of `pages`, each with a `name`
-and its own `buttons`. Each button has a `label`, a `"size": "2x1"` if it is larger than one place, and exactly one of these:
+and its own `buttons`, and `"apps": ["Chrome"]` if it should open with an app. Each button has a `label`, a `"size": "2x1"` if it is larger than one place, and exactly one of these:
 
 | Action | Example | What it does |
 | --- | --- | --- |
@@ -217,7 +235,7 @@ and its own `buttons`. Each button has a `label`, a `"size": "2x1"` if it is lar
 | `open` | `"open": "https://youtube.com"` | Opens a website, file or folder |
 | `text` | `"text": "Thanks!"` | Types text |
 | `do` | `"do": "mic"` | `play`, `next`, `previous`, `mute`, `mic`, `lock` or `call` |
-| `card` | `"card": "music"` | `music`, `sessions`, `volume`, `brightness`, `clock`, `processor`, `memory`, `graphics`, `disk`, `network` or `space` |
+| `card` | `"card": "music"` | `music`, `sessions`, `usage`, `volume`, `brightness`, `clock`, `processor`, `memory`, `graphics`, `disk`, `network` or `space` |
 
 For the other actions, `icon` can be any name in `web/icons.json`. A `theme` next to the pages is one of `glass`, `midnight`, `paper`,
 `terminal`, `keyboard` or `dusk`.
@@ -242,7 +260,7 @@ Its icon is in the menu bar at the top. Click it to open the window or to quit.
 
 What is different:
 
-- **No volume per app** and **no song titles.** macOS doesn't share either, so the Sound page shows the main volume, the
+- **No volume or output per app**, **no song titles** and **no sound on the phone.** macOS doesn't share these, so the Sound page shows the main volume, the
   outputs, and play, next and previous.
 - **YouTube can't move to the phone**, for the same reason. Your own videos play there, without pictures in the list.
 - **App buttons** bring back all windows of an open app, with the one you used last in front.
@@ -271,6 +289,6 @@ and reopen the deck. If your phone has Reduce Transparency on, the glass becomes
 - The connection is not encrypted, which is why networks need approval. In public, use your hotspot or the cable.
 - If you open the deck on your phone on a shared Wi-Fi, someone there could still see the link. It won't work for them there, but make a new link if you're worried.
 - The names of songs, videos and coding sessions, what coding agents ask, and what Claude said last in a session you tap go to your phone and nowhere else.
-- A phone with your link can watch the videos in the **Videos** list. It can't open any other file.
+- A phone with your link can hear what the laptop plays and watch the videos in the **Videos** list. It can't hear the microphone or open any other file.
 - A YouTube video on your phone comes from YouTube, which learns the laptop's name on your network but not your link.
 - If something goes wrong, look in `data\log.txt`. It never contains what you type.

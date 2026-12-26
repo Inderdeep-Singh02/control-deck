@@ -16,9 +16,11 @@ cargo build --release
 | `src/grid.rs` | How a page's buttons share the screen. `web/index.html` has the same rules, so change both |
 | `src/buttons.rs` | Reads and writes `deck.json` |
 | `src/sessions.rs` | The coding sessions on the laptop, from the notes Claude Code and Codex keep |
+| `src/usage.rs` | How much of the Claude and Codex limits is used. Never reads their sign-ins |
 | `src/networks.rs` | Which networks are approved |
 | `src/on_windows`, `src/on_mac` | Everything that is different per system, with the same functions in both |
 | &nbsp;&nbsp;`pc.rs`, `sound.rs`, `media.rs` | Keys, mouse, volume, brightness and apps; outputs and mixer; what is playing, and controlling it |
+| &nbsp;&nbsp;`listen.rs` | The laptop's sound, for a phone to play. In debug builds `SIDELAP_HEARS=<process>` captures only that one |
 | &nbsp;&nbsp;`stats.rs`, `here.rs`, `firewall.rs` | The Stats page's numbers; the networks the laptop is on; letting phones in |
 | &nbsp;&nbsp;`host.rs`, `shortcuts.rs` | Starting, quitting and the window; the shortcuts to choose from |
 | &nbsp;&nbsp;`open_apps.rs` | Which apps are open, and bringing one to the front |

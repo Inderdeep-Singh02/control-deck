@@ -26,6 +26,7 @@ ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] 
 ed25519-compact = { version = "2.6.1", default-features = false, features = ["std", "random"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-core = "0.101.0" # already in there; #[implement] wants it by name
 windows = { version = "0.101.0", features = [
     "Foundation", "Foundation_Collections", "Media",
     "Media_Control", "Storage_Streams", "Win32_Devices_FunctionDiscovery", "Win32_Foundation",

@@ -908,7 +908,7 @@ let pageNow = 0, cards = [];
 const pages = () => [...$('pages').children];
 
 function showDeck(message) {
-  callOutput = message.callOutput; version = message.version; deckProblem = message.problem;
+  callOutput = message.callOutput; version = message.version; canListen = !!message.listen; deckProblem = message.problem;
   $('name').textContent = message.name; showProblem(deckProblem);
   let last = 0;
   cards = [];
@@ -938,7 +938,7 @@ function showDeck(message) {
   for (const page of pages()) sizes.observe(page.querySelector('.keys'));
   pageNow = Math.min(pageNow, message.pages.length - 1);
   follow.page = state.page ?? null; follow.turning = false;
-  backToPage(); fitKeys(); showState(state);
+  backToPage(); fitKeys(); showState(heardState);
 }
 
 // Things to look at. Each has show(state), and those with stats also add(reading).
@@ -974,7 +974,7 @@ function makeKey(button, id) {
   const label = document.createElement('span');
   label.textContent = button.label;
   key.append(label);
-  key.onclick = () => send({ t: 'press', id, version });
+  key.onclick = () => button.do === 'mute' && hearing ? hearing.mute() : send({ t: 'press', id, version });
   return key;
 }
 
@@ -1091,7 +1091,11 @@ function flash(id) {
 }
 
 function showState(message) {
-  state = message;
+  const callBegins = message.call && !heardState.call;
+  heardState = message;
+  if (callBegins && hearing) return hearing.stop(true);  // a call is for the laptop, and its headphones
+  // While the sound plays here, so do its volume and mute.
+  state = hearing ? { ...message, volume: hearing.volume, muted: hearing.muted } : message;
   const { battery, muted, micMuted, call, apps = [], outputs = [], callsElsewhere } = state;
   $('battery').textContent = battery ? `${battery.percent}%${battery.charging ? ' charging' : ''}` : '';
   if (message.now) skew = message.now - Date.now();
@@ -1166,21 +1170,26 @@ new ResizeObserver(fitOutputs).observe($('outputs'));
 
 let outputsShown = '';
 function showOutputs(outputs, callsElsewhere) {
-  const now = JSON.stringify([outputs, callsElsewhere]);
+  const now = JSON.stringify([outputs, callsElsewhere, canListen, !!hearing]);
   if (now === outputsShown) return;
   outputsShown = now;
-  $('outputs').replaceChildren(...outputs.map(output => {
-    const key = document.createElement('button');
-    key.className = `key glass${output.active ? ' on' : ''}`;
+  const here = canListen && window.AudioContext ? [{ name: THIS, kind: 'phone', here: true }] : [];
+  $('outputs').replaceChildren(...[...outputs, ...here].map(output => {
+    const key = document.createElement('button'), on = hearing ? !!output.here : !!output.active;
+    key.className = `key glass${on ? ' on' : ''}`;
     key.setAttribute('role', 'radio');
-    key.setAttribute('aria-checked', output.active);
+    key.setAttribute('aria-checked', on);
     key.innerHTML = `${icon(output.kind)}<span><b></b><small></small></span>`;
     // "Speakers (Realtek(R) Audio)": what it is, and below that whose.
     const [, what, whose] = output.name.match(/^(.+?) \((.+)\)$/) || [];
     key.querySelector('b').textContent = what || output.name;
     key.querySelector('small').textContent = whose || '';
     key.classList.toggle('two', !!whose);
-    key.onclick = () => send({ t: 'output', id: output.id });
+    key.onclick = () => {
+      if (output.here) return hearing ? hearing.stop(true) : hear();
+      hearing?.stop(true);
+      send({ t: 'output', id: output.id });
+    };
     return key;
   }));
   fitOutputs();
@@ -1295,6 +1304,7 @@ class Level {
     value = Math.max(0, Math.min(100, Math.round(value)));
     if (value === this.value) return;
     this.paint(value);
+    if (this.name === 'volume' && hearing) return hearing.setVolume(value);
     this.busyUntil = Date.now() + 700;
     if (this.queued) return;
     this.queued = setTimeout(() => { this.queued = null; send({ t: 'set', k: this.name, v: this.value }); }, 33);
@@ -1357,7 +1367,89 @@ class Level {
     this.output.textContent = `${value}%`;
   }
 }
-const muteAll = () => send({ t: 'mute' });
+const muteAll = () => hearing ? hearing.mute() : send({ t: 'mute' });
+
+// ------------------------------------------------- the laptop's sound, played here
+let hearing = null, canListen = false, heardState = {};
+const THIS = !matchMedia('(pointer: coarse)').matches ? 'This device' : Math.min(screen.width, screen.height) >= 600 ? 'This tablet' : 'This phone';
+
+// Pieces of 20 ms come over a socket of their own, each with the time the laptop played it. They are played a little
+// later than that, all by the same delay, which grows when the Wi-Fi is slow and shrinks again when it isn't.
+class Hearing {
+  constructor() {
+    this.volume = 100; this.muted = false; this.next = 0; this.least = 9; this.checkAt = 0; this.lateSince = null; this.from = 0;
+    try { navigator.audioSession.type = 'playback'; } catch {}  // also while the iPhone is set to silent
+    try { this.context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }); } catch { this.context = new AudioContext(); }
+    this.gain = this.context.createGain();
+    this.gain.connect(this.context.destination);
+    this.context.resume();
+    // A phone call or another app takes the sound. If it doesn't come back soon, the laptop gets it.
+    this.context.onstatechange = () => {
+      clearTimeout(this.waiting);
+      if (this.context.state === 'running') { this.from = this.context.currentTime; this.delay = undefined; }
+      if (this.context.state === 'running' || this.context.state === 'closed') return;
+      this.context.resume().catch(() => {});
+      this.waiting = setTimeout(() => this.context.state !== 'running' && this.stop(false), 4000);
+    };
+    this.socket = new WebSocket(new URL('listen', location.href.split(/[?#]/)[0]).href.replace(/^http/, 'ws'));
+    this.socket.binaryType = 'arraybuffer';
+    this.socket.onmessage = ({ data }) => this.play(data);
+    this.socket.onclose = () => { if (hearing === this) { this.stop(false); toast(`${THIS} no longer plays the laptop's sound`); } };
+    this.beat = setInterval(() => this.socket.readyState === 1 && this.socket.send('.'), 1000);
+  }
+  play(data) {
+    // It says it is running a moment before its clock does.
+    const now = this.context.currentTime;
+    if (this.context.state !== 'running' || now <= this.from) return;
+    const heard = new DataView(data).getFloat64(0, true), sound = new Int16Array(data, 8), many = sound.length / 2;
+    if (this.delay === undefined) { this.delay = now + .1 - heard; this.next = 0; this.checkAt = now + 2; this.least = 9; }
+    const at = heard + this.delay;
+    // After silence it starts when it is due. Otherwise it follows the last piece, a touch faster or slower to stay in step.
+    const behind = this.next - at, follows = Math.abs(behind) < .04;
+    let start = follows ? this.next : at;
+    if (start < now + .005) {
+      const late = now + .03 - start;
+      this.lateSince ??= now;
+      // Far behind, it is better to miss some than to be late from now on. Unless it stays that way.
+      if (late > .3 && now - this.lateSince < 1) return;
+      this.delay += late; start += late;
+    }
+    this.lateSince = null;
+    this.least = Math.min(this.least, start - now);
+    if (now > this.checkAt) {
+      if (this.least > .07) this.delay -= Math.min(.02, this.least - .06);
+      this.checkAt = now + 2; this.least = 9;
+    }
+    const piece = this.context.createBuffer(2, many, 48000), left = piece.getChannelData(0), right = piece.getChannelData(1);
+    for (let i = 0; i < many; i++) { left[i] = sound[2 * i] / 32768; right[i] = sound[2 * i + 1] / 32768; }
+    const source = this.context.createBufferSource(), rate = follows ? 1 + Math.max(-.01, Math.min(.01, behind / 3)) : 1;
+    source.buffer = piece; source.playbackRate.value = rate;
+    source.connect(this.gain); source.start(start);
+    this.next = start + many / 48000 / rate;
+  }
+  loudness() {
+    // As the ear hears it, half way is half as loud.
+    this.gain.gain.setTargetAtTime(this.muted ? 0 : (this.volume / 100) ** 2, this.context.currentTime, .015);
+    showState(heardState);
+  }
+  setVolume(volume) { this.volume = volume; this.muted = false; this.loudness(); }
+  mute() { this.muted = !this.muted; this.loudness(); }
+  /** Someone's own choice, or because it can't go on. Then the laptop pauses what plays, so it isn't suddenly loud there. */
+  stop(chosen) {
+    if (hearing !== this) return;
+    hearing = null;
+    clearInterval(this.beat); clearTimeout(this.waiting);
+    if (chosen && this.socket.readyState === 1) this.socket.send('stop');
+    this.socket.close(); this.context.close();
+    showState(heardState);
+  }
+}
+// It has to begin with a tap, or phones stay silent.
+function hear() {
+  hearing = new Hearing();
+  showState(heardState);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && hearing?.context.state !== 'running') hearing?.context.resume().catch(() => {}); });
 
 // ------------------------------------------------------------- what is playing
 let skew = 0;  // how far the laptop's clock is ahead of the phone's

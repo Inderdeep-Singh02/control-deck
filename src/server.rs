@@ -42,7 +42,7 @@ use crate::themes::THEMES;
 use crate::usage::{self, Usage};
 use crate::videos::{self, Video};
 use crate::worker::Worker;
-use crate::{answers, controls, firewall, here, host, media, open_apps, pc, replies, sound, stats, wallpaper};
+use crate::{answers, controls, firewall, here, host, listen, media, open_apps, pc, replies, sound, stats, wallpaper};
 
 /// The page with its icons put in.
 static PAGE: LazyLock<String> = LazyLock::new(|| {
@@ -125,6 +125,8 @@ struct Now {
     /// What to put back when the call ends.
     call: Option<Call>,
     measuring: bool,
+    /// Phones that play the laptop's sound.
+    listening: usize,
     /// What phones were last told about the agents' limits.
     used: Value,
     counting: bool,
@@ -203,6 +205,7 @@ impl Deck {
     pub fn new(home: PathBuf, port: u16) -> std::io::Result<Arc<Self>> {
         let data = home.join("data");
         std::fs::create_dir_all(&data)?;
+        listen::recover(&data);
         let mut hasher = DefaultHasher::new();
         PAGE.hash(&mut hasher);
         let deck = Self {
@@ -234,6 +237,7 @@ impl Deck {
                 wanted: HashMap::new(),
                 call: None,
                 measuring: false,
+                listening: 0,
                 front: None,
                 used: Value::Null,
                 counting: false,
@@ -336,6 +340,7 @@ impl Deck {
         json!({
             "t": "deck", "page": self.page_version, "version": now.deck.version, "problem": now.deck_problem,
             "name": self.name, "callOutput": now.deck.call_output, "pages": pages.collect::<Vec<_>>(), "theme": now.deck.theme,
+            "listen": listen::WORKS,
         })
     }
 
@@ -839,6 +844,7 @@ impl Deck {
         if self.now().phones.values().any(|phone| phone.holding) {
             let _ = pc::hold_left(false); // never leave the mouse button down
         }
+        listen::finish();
         log("quit");
     }
 
@@ -1213,6 +1219,56 @@ impl Deck {
     }
 }
 
+impl Deck {
+    /// A phone plays the laptop's sound for as long as it says something every second.
+    async fn play_for(self: Arc<Self>, mut socket: WebSocket) {
+        log("a phone plays the laptop's sound");
+        let (to, mut pieces) = mpsc::channel(25); // half a second
+        listen::start(to);
+        self.now().listening += 1;
+        let (mut heard, mut chose_to_stop) = (Instant::now(), false);
+        let mut watching = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            let piece = tokio::select! {
+                message = socket.recv() => match message {
+                    Some(Ok(Message::Text(text))) if text.as_str() == "stop" => {
+                        chose_to_stop = true;
+                        break;
+                    }
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                    Some(Ok(_)) => {
+                        heard = Instant::now();
+                        continue;
+                    }
+                },
+                Some(piece) = pieces.recv() => piece,
+                _ = watching.tick() => {
+                    if heard.elapsed() > Duration::from_secs(6) {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            if !matches!(timeout(Duration::from_secs(5), socket.send(Message::Binary(piece.into()))).await, Ok(Ok(()))) {
+                break;
+            }
+        }
+        // Like pulled headphones: it must not go on out loud where someone wanted it quiet.
+        let is_last = {
+            let mut now = self.now();
+            now.listening -= 1;
+            now.listening == 0
+        };
+        if !chose_to_stop && is_last && self.players.run(media::pause).await.is_err() {
+            log("couldn't pause what a phone listened to");
+        }
+        drop(pieces); // now the laptop gets its sound back
+        log("the laptop plays its sound itself again");
+        sleep(Duration::from_millis(300)).await;
+        self.refresh().await;
+    }
+}
+
 /// Takes a question off every phone, however it ended.
 struct Ends {
     deck: Arc<Deck>,
@@ -1313,6 +1369,7 @@ impl Deck {
             .route(Agent::Codex.path(), post(codex_asks))
             .route("/{key}/", get(deck_page))
             .route("/{key}/ws", get(connect))
+            .route("/{key}/listen", get(listen_along))
             .route("/{key}/icon.png", get(home_icon))
             .route("/{key}/app/{icon}", get(app_icon))
             .route("/{key}/mixer/{icon}", get(mixer_icon))
@@ -1375,6 +1432,14 @@ async fn connect(
 ) -> Answer {
     deck.from_phone(&key)?;
     Ok(upgrade.max_message_size(64 << 10).on_upgrade(move |socket| deck.talk(socket, peer.0)))
+}
+
+async fn listen_along(State(deck): Shared, UrlPath(key): UrlPath<String>, upgrade: WebSocketUpgrade) -> Answer {
+    deck.from_phone(&key)?;
+    if !listen::WORKS {
+        return Err(not_found());
+    }
+    Ok(upgrade.max_message_size(1 << 10).on_upgrade(move |socket| deck.play_for(socket)))
 }
 
 async fn icon(deck: &Deck, id: String, draw: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) -> Answer {

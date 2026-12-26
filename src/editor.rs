@@ -871,7 +871,7 @@ impl Editor {
         }
     }
 
-    /// "Comes up with Chrome"
+    /// "Opens with Chrome"
     fn apps_of_page(&mut self, ui: &mut Ui, narrow: bool) {
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), Flow::right_to_left(Align::Center), |ui| {
             let (word, label) = if self.picking { ("Done", "Done with apps") } else { ("Choose app", "Choose an app for this page") };
@@ -882,7 +882,7 @@ impl Editor {
             }
             ui.with_layout(Flow::left_to_right(Align::Center), |ui| {
                 let names: Vec<_> = self.pages[self.open].apps.iter().map(|id| self.shelf.name_of(id)).collect();
-                let text = if names.is_empty() { "Comes up with an app".into() } else { format!("Comes up with {}", names.join(", ")) };
+                let text = if names.is_empty() { "Open this page with an app".into() } else { format!("Opens with {}", names.join(", ")) };
                 let colour = if names.is_empty() { MUTED } else { TEXT };
                 let text = line(ui, &text, FontId::proportional(13.5), colour, ui.available_width() - 8.0);
                 let (rect, _) = ui.allocate_exact_size(text.size(), Sense::hover());
@@ -934,7 +934,8 @@ impl Editor {
     // --------------------------------------------------------------------- the lists
 
     fn lists(&mut self, ui: &mut Ui) {
-        let field = TextEdit::singleline(&mut self.search).hint_text("Search, or type a website or shortcut");
+        let hint = if self.picking { "Search apps" } else { "Search, or type a website or shortcut" };
+        let field = TextEdit::singleline(&mut self.search).hint_text(hint);
         let field = field.desired_width(f32::INFINITY).background_color(CONTROL).margin(Margin::symmetric(12, 9));
         let field = ui.add(field);
         field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Search"));
